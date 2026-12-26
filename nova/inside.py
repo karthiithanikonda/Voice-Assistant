@@ -13,6 +13,7 @@ from .text import Reply
 
 NUMBERS = {"first": 0, "1st": 0, "one": 0, "1": 0, "second": 1, "2nd": 1, "two": 1, "2": 1, "third": 2, "3rd": 2, "three": 2, "3": 2, "fourth": 3, "4th": 3, "four": 3, "4": 3}
 HIM = r"(?:him|her|them|this (?:person|chat|contact|number|group)|that person|the same person)"
+MESSAGE = r"(?:send|reply|write|type)(?: (?:him|her|them))?(?: an?| the| this)? (?:message|msg|reply)\b"  # clear enough to be about the open chat, whatever is in front
 ME = r"(?:me|my ?self|yourself)"
 # These commands say nothing about where to look, so the window in front decides.
 GENERAL = {"open", "search", "open_file", "find_file", "type_text", "whatsapp"}
@@ -209,12 +210,13 @@ class Inside:
 
     def message_here(self, match) -> Reply | None:
         """'Send message hello' and 'type hello' in the chat that is open."""
-        if not self._chatting() or not self._general(match[0]):
+        clear = bool(re.match(MESSAGE, match[0], re.I))
+        if not self._general(match[0]) or not clear and not self._chatting():
             return None
         what = (match["what"] or "").strip()
         name = chats.current()
         if not name:
-            return Reply("Open the person's chat first. Say: open, and then the name.", ok=False) if re.match(r"send|reply", match[0], re.I) else None
+            return Reply("Whose chat? Say: send message to, then the name, and then the words.", ok=False) if clear or re.match(r"send|reply", match[0], re.I) else None
         return self._write_to(name, what)
 
     def send_it(self, match) -> Reply | None:
@@ -408,7 +410,8 @@ def _myself(said: str) -> str:
 
 def _spoken(name: str) -> str:
     """A saved name without the emoji and signs that sound odd."""
-    return re.sub(r"\s+", " ", re.sub(r"[^\w\s.&'-]", " ", name)).strip() or name
+    words = re.sub(r"[^\w\s.&'-]|_", " ", name).split()
+    return " ".join(words[:4]) or name
 
 
 def _topic(text: str) -> str:

@@ -98,14 +98,16 @@ def _search(page: int, text: str, wanted: str = "") -> list[Chat]:
     before = [chat.name for chat in _rows(page)]
     if box.text != text:
         box.put(text)
-    last, stop = None, time.monotonic() + 2.4
+    last, still, stop = before, 0, time.monotonic() + 2.4
     while True:
-        time.sleep(0.25)
+        time.sleep(0.15)
         found = _rows(page)
         shown = [chat.name for chat in found]
         if wanted and any(same(name, wanted) for name in shown):
             return found
-        if time.monotonic() > stop or not wanted and shown and shown == last and shown != before:
+        still = still + 1 if shown == last else 0
+        # The old list stays for a moment, so an unchanged list needs more patience than a new one.
+        if time.monotonic() > stop or not wanted and still >= (6 if shown == before else 2):
             return found
         last = shown
 
@@ -150,15 +152,31 @@ def open_chat(name: str) -> bool:
         _clear(page)
         return _front()
     for text in [re.sub(r"\s*\(.*", "", name)[:25], *names.beginnings(name)[:1]]:
-        chat = next((chat for chat in _search(page, text, name) if same(chat.name, name)), None)
+        found = _search(page, text, name)
+        chat = next((chat for chat in found if same(chat.name, name)), None)
         if not chat or not _front():
             continue
         chat.row.click()
-        for _ in range(10):
-            time.sleep(0.2)
-            if same(current(), name):
-                _clear(page)
-                return True
+        if _opened(page, name):
+            return True
+        # The student may have moved the mouse just then. Enter opens the first one in the list.
+        box = screen.control(page, FILLED_BOX, EDIT)
+        if found[0] is chat and box and _front():
+            box.focus()
+            time.sleep(0.15)
+            if windows.foreground() in [window["handle"] for window in windows_of()]:
+                windows.press("enter")
+                if _opened(page, name):
+                    return True
+    return False
+
+
+def _opened(page: int, name: str) -> bool:
+    for _ in range(8):
+        time.sleep(0.2)
+        if same(current(), name):
+            _clear(page)
+            return True
     return False
 
 
@@ -171,22 +189,29 @@ def _clear(page: int) -> None:
 def write(name: str, text: str) -> bool:
     """Put a message in the box of this person's chat, without sending it."""
     page = _page()
-    box = screen.control(page, WRITE_BOX, EDIT) if page else None
-    if not box or not same(_name(box), name) or not _front():
-        return False
-    box.focus()
-    time.sleep(0.15)
-    mine = [window["handle"] for window in windows_of()]
-    if windows.foreground() not in mine:
-        return False
-    windows.press("ctrl", "a")
-    # Enter would send it, so a typed message stays on one line.
-    if not windows.paste(text) and not windows.type_letters(text.replace("\n", " "), mine):
-        return False
-    for _ in range(8):
+    for attempt in range(3):
+        box = screen.control(page, WRITE_BOX, EDIT) if page else None
+        if not box or not same(_name(box), name) or not _front():
+            return False
+        # A chat that was just opened can take the cursor away again, so the next try clicks in the box.
+        if attempt:
+            box.click()
+        else:
+            box.focus()
         time.sleep(0.2)
-        if waiting(name) == _flat(text):
-            return True
+        mine = [window["handle"] for window in windows_of()]
+        if windows.foreground() not in mine:
+            continue
+        windows.press("ctrl", "a")
+        time.sleep(0.05)
+        # Enter would send it, so a typed message stays on one line.
+        if not windows.paste(text) and not windows.type_letters(text.replace("\n", " "), mine):
+            continue
+        for _ in range(5):
+            if waiting(name) == _flat(text):
+                return True
+            time.sleep(0.15)
+        log.warning("The message box holds %d letters in place of %d", len(waiting(name) or ""), len(_flat(text)))
     return False
 
 

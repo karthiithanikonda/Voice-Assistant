@@ -632,20 +632,6 @@ def selected_text() -> str:
     return done.stdout.decode("utf-8", "replace").strip()
 
 
-def open_whatsapp(address: str) -> bool:
-    """Open a whatsapp: address in the WhatsApp app, when it is installed."""
-    if not WINDOWS or not address.startswith("whatsapp:") or not any("whatsapp" in name for name in start_menu()):
-        return False
-    try:
-        os.startfile(address)
-        return True
-    except OSError:
-        return False
-
-
-# Sound, screen and power
-
-
 def volume(change: str, amount: int = 10) -> None:
     if change == "mute":
         press("mute")

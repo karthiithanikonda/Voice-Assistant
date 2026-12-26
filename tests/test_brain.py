@@ -202,7 +202,6 @@ def test_key_is_kept_when_google_is_busy_but_not_when_refused(brain, monkeypatch
         ("press enter", ("keys", "enter")),
         ("type hello and open the door", ("write", "hello and open the door")),
         ("write an email to asha at gmail dot com about leave saying I am ill", ("url", "https://mail.google.com/mail/?view=cm&fs=1&to=asha%40gmail.com&su=Leave&body=I+am+ill")),
-        ("send a whatsapp message saying I am late", ("url", "https://web.whatsapp.com/send?text=I%20am%20late")),
         ("translate good morning to telugu", ("url", "https://translate.google.com/?sl=auto&tl=te&text=good+morning&op=translate")),
     ],
 )

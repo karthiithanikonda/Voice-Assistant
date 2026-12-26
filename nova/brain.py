@@ -12,12 +12,12 @@ import time
 from collections.abc import Callable
 from datetime import datetime, timedelta
 from pathlib import Path
-from urllib.parse import quote, urlencode
+from urllib.parse import urlencode
 
 from . import ai, clock, files, knowledge, maths, web, windows
 from .daily import RULES as DAILY_RULES
 from .daily import Daily
-from .inside import ONLY_IN_CHAT, Inside
+from .inside import MESSAGE, ONLY_IN_CHAT, Inside
 from .inside import RULES as INSIDE_RULES
 from .programs import CODE, Programs
 from .programs import RULES as PROGRAM_RULES
@@ -202,7 +202,7 @@ class Brain(Inside, Daily, Programs):
         text = self._split(text)[0]
         for pattern, action in self._rules:
             if action.__name__ != "coding" and pattern.fullmatch(text):
-                if action.__name__ in ONLY_IN_CHAT and not self._chatting():
+                if action.__name__ in ONLY_IN_CHAT and not re.match(MESSAGE, text, re.I) and not self._chatting():
                     continue
                 if action.__name__ == "quiz_answer":
                     return bool(self._question_asked)
@@ -1033,10 +1033,8 @@ class Brain(Inside, Daily, Programs):
     # Messages. The student always presses Send.
 
     def whatsapp(self, match) -> Reply:
-        text = quote(match["what"] or "")
-        if not windows.open_whatsapp(f"whatsapp://send?text={text}"):
-            web.open_url(f"https://web.whatsapp.com/send?text={text}")
-        return Reply("I wrote it in WhatsApp. Choose the person and press send.", kind="open")
+        """A message without a name is for the chat that is open."""
+        return self._person("him", lambda name: self._write_to(name, match["what"] or ""))
 
     def email(self, match) -> Reply:
         found = match.groupdict()
