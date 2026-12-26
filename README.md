@@ -1,6 +1,10 @@
 # Voice Assistant
 
+[![Tests](https://github.com/karthiithanikonda/Voice-Assistant/actions/workflows/tests.yml/badge.svg)](https://github.com/karthiithanikonda/Voice-Assistant/actions)
+
 A voice assistant for students, for Windows laptops. Talk to it in the browser, or click the blue circle that stays at the top of the screen above every program. It opens and closes websites and apps, plays songs and movies, arranges folders, solves mathematics with the working, runs and checks code, and keeps reminders.
+
+![What it does: opens websites, solves mathematics and sets reminders by voice](docs/overview.svg)
 
 ## Start
 
