@@ -355,14 +355,17 @@ def write(text: str) -> str | None:
     return window["title"]
 
 
-def wait_for_app(name: str, seconds: float = 10) -> bool:
-    """Wait until an app that was just opened is in front and ready for the keyboard."""
-    stop = time.monotonic() + seconds
-    while WINDOWS and time.monotonic() < stop:
-        window = next((window for window in windows() if window["handle"] == foreground()), None)
-        if window and (matches_app(window, name.lower()) or _clean(name) in _clean(window["title"])):
-            time.sleep(0.8)
-            return True
+def wait_for_app(name: str, before: set, seconds: float = 10) -> bool:
+    """Bring an app that was just opened to the front. `before` holds the windows that were open already."""
+    start = time.monotonic()
+    while WINDOWS and time.monotonic() - start < seconds:
+        found = [window for window in windows() if matches_app(window, name.lower()) or _clean(name) in _clean(window["title"])]
+        found = [window for window in found if PAGE_TITLE not in window["title"]]
+        new = [window for window in found if window["handle"] not in before]
+        # Some apps show the window they already had, so accept that after a moment.
+        if ready := new or (found if time.monotonic() - start > 2.5 else []):
+            time.sleep(0.6)
+            return _bring_forward(ready[0]["handle"])
         time.sleep(0.15)
     return False
 
