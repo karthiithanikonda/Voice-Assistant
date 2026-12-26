@@ -64,7 +64,8 @@ RULES = [
     (r"(?:read|summari[sz]e|explain)(?: me| out)?(?: this| the)(?: whole| full| entire)? (?:page|article|website|document|screen)(?: aloud| out| to me| for me)*|what(?:'s| is) on (?:my|the) screen", "read_page"),
     (r"(?P<what>\d[\d.,]*(?: \w+){1,2}) (?:in|to|into) (?P<other>rupees|inr|dollars|usd|euros?|pounds?|dirhams?|yen|telugu)", "money"),
     (r"(?:synonyms?|antonyms?|opposite|another word)(?: of| for| to)? .+|(?:what(?:'s| is) )?(?:the )?(?:live )?(?:cricket |ipl |match )+scores?(?: .*)?|who won .+", "google_it"),
-    (r"(?:close|exit|quit)(?: all)? (?:everything|all windows|all apps|all the (?:apps|windows))", "close_web"),
+    (r"(?:close|exit|quit|shut)(?: down)?(?: (?:all|every|each and every|all of))*(?: the| my| these| open| opened)* (?:everything|windows?|apps?|applications?|programs?)(?: (?:and|or) (?:all |every )?(?:the )?(?:tabs?|windows?|apps?|websites?))*(?: (?:in|on|from) (?:my |the |this )?(?:system|laptop|computer|screen))?", "close_all"),
+    (r"(?:close|exit)(?: (?:all|every|each and every))+(?: the| my| open)* (?:tabs?|websites?|sites?)(?: (?:and|or) (?:all |every )?(?:the )?windows?)?", "close_web"),
     (r"open google maps(?: and)? (?:search(?: for)?|find|show(?: me)?) (?P<what>.+)", "map"),
     (r"(?:find|where is|locate|show me|search for)(?: a| the)?(?: my)? file (?:called|named)? ?(?P<what>.+)|(?:find|where is|locate) my (?P<what2>(?!phone\b|mobile\b|location\b).+)", "find_file"),
     (r"(?:open|show)(?: the| my)? (?P<what>file explorer|files|my computer|this pc)", "open"),
@@ -105,6 +106,19 @@ class Daily:
         app = windows.find_app("whatsapp")
         opened = windows.open_app(app[1]) if app else web.open_url("https://web.whatsapp.com")
         return Reply(f"I opened WhatsApp. Choose {match['what']} and press the call button." if opened else "I could not open WhatsApp.", kind="open", ok=bool(opened))
+
+    def close_all(self, match) -> Reply | None:
+        if not re.search(r"\b(?:all|every|everything|windows|apps|applications|programs)\b", match[0], re.I):
+            return None
+        count = len(windows.closable())
+        if not count:
+            return Reply("Nothing is open.")
+
+        def run() -> Reply:
+            windows.close_all()
+            return Reply("Closed everything. A window with unsaved work asks you first.", kind="close")
+
+        return self.ask_first(f"This closes {count} window{'s' if count > 1 else ''}. I stay open. Shall I?", run)
 
     def drive(self, match) -> Reply:
         letter = match["what"][0].upper() if match["what"] else ""

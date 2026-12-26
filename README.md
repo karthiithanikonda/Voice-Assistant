@@ -29,7 +29,7 @@ While a song or video plays, start with the name: "Nova, pause". The sound of th
 | Websites | open YouTube · open bbc dot com · search Amazon for shoes · google how to make tea |
 | One after the other | open YouTube, then: play the Mahesh Babu song, then: next song · open Amazon and search for shoes |
 | Write what I say | open Notepad, then speak: "my name is Asha full stop new line" · delete that · save the file · stop typing |
-| Close | close YouTube · close this tab · close Notepad · close all websites |
+| Close | close every window · close YouTube · close this tab · close Notepad · close all websites |
 | Apps | open Notepad and calculator · open VS Code · open WhatsApp |
 | Songs | play Naatu Naatu · next song · pause · volume up · set volume to 40 |
 | Movies | play movie Interstellar · watch Leo movie on Netflix · play the trailer of RRR · suggest a comedy movie |

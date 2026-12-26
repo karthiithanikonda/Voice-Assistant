@@ -43,3 +43,23 @@ def test_sleep_asks_first(brain):
 def test_talk_between_people_opens_nothing(brain, did):
     brain.handle("what are you doing tomorrow")
     assert not [one for one in did if one[0] == "url"]
+
+
+@pytest.mark.parametrize(
+    ("said", "done"),
+    [
+        ("close every window", "close_all"), ("close all windows", "close_all"), ("close every windows or tabs", "close_all"), ("close everything", "close_all"),
+        ("close all the apps in my system", "close_all"), ("close all open windows and tabs", "close_all"), ("close every tab", "close_browsers"), ("close all tabs", "close_browsers"),
+        ("close all the websites", "close_browsers"), ("close this window", None),
+    ],
+)  # fmt: skip
+def test_closes_everything_only_after_a_yes(brain, did, monkeypatch, said, done):
+    monkeypatch.setattr("nova.windows.close_front_window", lambda: "Paint")
+    reply = brain.handle(brain.choose([said]))
+    assert not did
+    if done:
+        assert reply.kind == "confirm"
+        brain.handle("yes")
+        assert did == [(done,)]
+    else:
+        assert reply.say == "Closed Paint."

@@ -233,7 +233,7 @@ def close_folder(name: str) -> bool:
     for window in windows():
         if window["class"] == "CabinetWClass" and window["title"].lower().startswith(name.lower()):
             if re.search(r" more tabs?\b", window["title"]):
-                return _bring_forward(window["handle"]) and bool(keys("ctrl", "w"))
+                return bring_forward(window["handle"]) and bool(keys("ctrl", "w"))
             _ask_to_close(window)
             return True
     return False
@@ -268,7 +268,7 @@ def press(*names: str) -> None:
         user32.keybd_event(KEYS[name], 0, 3 if name in EXTENDED else 2, 0)
 
 
-def _bring_forward(handle) -> bool:
+def bring_forward(handle) -> bool:
     if user32.GetForegroundWindow() == handle:
         return True  # pressing Alt here would open the program's menu
     if user32.IsIconic(handle):
@@ -302,7 +302,7 @@ def find_tab(name: str, limit: int = 40) -> bool:
         return False
     for window in browser_windows():
         handle = window["handle"]
-        if not _bring_forward(handle):
+        if not bring_forward(handle):
             continue
         first, seen = _title(handle), 0
         while True:
@@ -322,10 +322,21 @@ def find_tab(name: str, limit: int = 40) -> bool:
 def close_front_tab() -> bool:
     """Close the tab the student is looking at. Never closes our own page."""
     for window in browser_windows()[:1]:
-        if PAGE_TITLE not in window["title"] and _bring_forward(window["handle"]):
+        if PAGE_TITLE not in window["title"] and bring_forward(window["handle"]):
             press("ctrl", "w")
             return True
     return False
+
+
+def closable() -> list[dict]:
+    """Every open window except the page of the assistant and parts of Windows itself."""
+    return [window for window in windows() if PAGE_TITLE not in window["title"] and window["class"] != "ApplicationManager_ImmersiveShellWindow" and window["program"] not in ("textinputhost.exe", "")]
+
+
+def close_all() -> None:
+    """Ask every window to close. Programs with unsaved work show their own question."""
+    for window in closable():
+        _ask_to_close(window)
 
 
 def close_front_window() -> str | None:
@@ -390,7 +401,7 @@ def foreground():
 def keys(*names: str) -> str | None:
     """Press a shortcut in the front window. Returns the window's title."""
     window = front_window()
-    if not window or not _bring_forward(window["handle"]):
+    if not window or not bring_forward(window["handle"]):
         return None
     press(*names)
     return window["title"]
@@ -456,7 +467,7 @@ def _paste(text: str) -> bool:
 def write(text: str, only=None) -> str | None:
     """Type text in the front window, in any language. Returns the window's title. `only` is the one window that may get it."""
     window = front_window()
-    if not window or only and window["handle"] != only or not _bring_forward(window["handle"]):
+    if not window or only and window["handle"] != only or not bring_forward(window["handle"]):
         return None
     # Notepad loses letters that arrive quickly, so paste. The calculator only takes keys.
     if window["title"] != "Calculator" and _paste(text):
@@ -487,9 +498,9 @@ def wait_for_app(name: str, before: set, seconds: float = 10):
         if not found and time.monotonic() - start > 1.5:  # its window has another name than the app
             new = [window for window in windows() if window["handle"] not in before and window["program"] not in BROWSERS]
         # Some apps show the window they already had, so accept that after a moment.
-        if ready := new or (found if time.monotonic() - start > 2.5 else []):
+        if ready := new or (found if time.monotonic() - start > 5 else []):
             time.sleep(0.6)
-            return ready[0]["handle"] if _bring_forward(ready[0]["handle"]) else None
+            return ready[0]["handle"] if bring_forward(ready[0]["handle"]) else None
         time.sleep(0.15)
     return None
 
@@ -503,6 +514,18 @@ def blank_page(app: str, handle, before: set) -> None:
         time.sleep(2.5)
         press("ctrl", "n") if handle in before else press("escape")  # escape leaves the start screen for a blank document
         time.sleep(1)
+
+
+def keep_in_front(app: str, handle):
+    """Watch for a moment that the app stays in front. Returns its window."""
+    for _ in range(4):
+        time.sleep(0.4)
+        front = front_window()
+        if front and matches_app(front, app):
+            handle = front["handle"]  # some apps open the document in a second window
+        else:
+            bring_forward(handle)
+    return handle
 
 
 def explorer_folder() -> str | None:
@@ -536,7 +559,7 @@ def switch_to(spoken: str) -> str | None:
     """Bring an open window to the front by its app or title."""
     name = re.sub(r"^(?:the|my) |\s+(?:app|application|program|window|tab)$", "", spoken.lower().strip())
     found = [window for window in windows() if matches_app(window, name)] or [window for window in windows() if _clean(name) and _clean(name) in _clean(window["title"])]
-    return found[0]["title"] if found and _bring_forward(found[0]["handle"]) else None
+    return found[0]["title"] if found and bring_forward(found[0]["handle"]) else None
 
 
 def selected_text() -> str:

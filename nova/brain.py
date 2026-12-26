@@ -158,7 +158,7 @@ class Brain(Daily, Programs):
 
     def _dictated(self, choices: list[str], heard: list[tuple]) -> str | None:
         """While the student writes in Notepad, only a few clear commands are not written down."""
-        if not self._writing or windows.foreground() != self._writing["handle"]:
+        if not self._writing or windows.foreground() != self._writing["handle"] and not self._just_opened():
             return None
         control = (
             r"(?:stop|finish|end|pause) (?:typing|writing|dictation|dictating)|(?:i am |i'm )?(?:done|finished) (?:typing|writing)|(?:stop|start) listening|"
@@ -876,7 +876,13 @@ class Brain(Daily, Programs):
             self._shown[app] = handle
         if handle and app in WRITERS:
             windows.blank_page(app, handle, before)
-            self._writing = {"handle": windows.foreground(), "app": app, "last": 0, "text": ""}
+            handle = windows.keep_in_front(app, handle)  # a page that closes or loads can take the front again
+            self._writing = {"handle": handle, "app": app, "last": 0, "text": "", "since": time.monotonic()}
+
+    def _just_opened(self) -> bool:
+        """Right after 'open Notepad' the words are meant for Notepad, even when another window has taken the front."""
+        writing = self._writing
+        return bool(writing and not writing["text"] and time.monotonic() - writing.get("since", -99) < 30 and windows.bring_forward(writing["handle"]))
 
     def dictate(self, match) -> Reply:
         text, writing = match["what"].strip(), self._writing
@@ -952,8 +958,9 @@ class Brain(Daily, Programs):
     def type_text(self, match) -> Reply:
         if problem := self._ready():
             return problem
+        self._just_opened()
         done = windows.write(match["what"])
-        return Reply("Typed." if done else NO_WINDOW, kind="typed", ok=bool(done))
+        return Reply("Typed." if done else NO_WINDOW, f"Typed in **{done}**." if done else "", kind="typed", ok=bool(done))
 
     def shortcut(self, match) -> Reply | None:
         text = match[0].lower()
