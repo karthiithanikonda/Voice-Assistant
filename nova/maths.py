@@ -162,11 +162,12 @@ def nice(expr) -> str:
         if expr.is_Float:
             return number(float(expr))
     text = str(expr).replace("**", "^").replace("sqrt", "√").replace("pi", "π").replace("log", "ln")
-    return re.sub(r"(?<=[\d)])\*(?=[a-z(√π])", "", re.sub(r"(?<=[a-z])\*(?=[a-z(])", "", text)).replace("*", " × ")
+    text = re.sub(r"(?<=[\d)])\*(?=[a-z(√π])", "", re.sub(r"(?<=[a-z])\*(?=[a-z(])", "", text)).replace("*", " × ")
+    return re.sub(r"(?<=[\dxyzt)])(?=(?:a?(?:sin|cos|tan)h?|sec|csc|cot|ln|exp)\()", " ", text)
 
 
 def spoken(expr) -> str:
-    text = nice(expr)
+    text = re.sub(r"\) (?=[a-z]+\()", ") times ", nice(expr))
     for symbol, word in (
         ("^2", " squared"), ("^3", " cubed"), ("^", " to the power "), ("√", "square root of "), ("π", "pi"),
         ("/", " over "), ("×", "times"), (")(", ") times ("), (" - ", " minus "), (" + ", " plus "),

@@ -30,6 +30,7 @@ def test_opens_the_right_address(brain, did, said, url):
     ("said", "kind", "start"),
     [
         ("what is html", "code", "HTML is the language"),
+        ("what is a closure in javascript", "code", "A closure"),
         ("explain the difference between let and const", "code", "Use const"),
         ("what is 25 times 4", "maths", "The answer is 100"),
         ("can you tell me the time", "chat", "It is"),
@@ -46,6 +47,14 @@ def test_answers(brain, said, kind, start):
     reply = brain.handle(said)
     assert reply.kind == kind
     assert reply.say.startswith(start)
+
+
+def test_tells_about_a_movie(brain, monkeypatch):
+    asked = []
+    monkeypatch.setattr("nova.web.look_up", lambda topic: asked.append(topic) or {"title": "Leo", "text": "Leo is a film."})
+    assert brain.handle("tell me about the movie leo").say == "Leo is a film."
+    assert brain.handle("tell me about leo movie").kind == "article"
+    assert asked == ["leo film", "leo film"]
 
 
 def test_apps_folders_and_songs(brain, did, home):

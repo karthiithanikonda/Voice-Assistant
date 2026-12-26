@@ -451,6 +451,13 @@ class Brain:
             "films", {"films": films},
         )  # fmt: skip
 
+    def about_movie(self, match) -> Reply | None:
+        try:
+            article = web.look_up(f"{match['what'] or match['what2']} film")
+        except ConnectionError:
+            return Reply("I could not reach the internet to look that up.", kind="error", ok=False)
+        return Reply(plain(article["text"], 320), f"**{article['title']}**\n\n{article['text']}", "article", article) if article else None
+
     def my_movies(self, match) -> Reply:
         found = files.local_movies(count=20)
         if not found:
@@ -719,6 +726,7 @@ RULES = [
     (r"(?:find|locate|where is|search for)(?: the| my)? (?:file|folder|document)(?: called| named)? (?P<what>.+)", "find_file"),
     (r"(?:open|show)(?: the| my)? (?:file|document|pdf|photo|picture)(?: called| named)? (?P<what>.+)|open (?P<what2>.+\.(?:pdf|docx?|pptx?|xlsx?|txt|jpe?g|png|csv|mp3|mp4|mkv))", "open_file"),
     # Films
+    (r"(?:tell me (?:more )?about|who is in|what is)(?: the)? (?:movie|film)(?: called| named)? (?P<what>.+?)(?: about)?|(?:tell me (?:more )?about)(?: the)? (?P<what2>.+) (?:movie|film)", "about_movie"),
     (r"(?:suggest|recommend|show|tell|give)(?: me)?(?: an?| some| any)?(?: good| nice| best)?(?: [\w-]+){0,3} (?:movies?|films?).*|(?:what|which) (?:movie|film) (?:should|can|shall) (?:i|we) watch.*|(?:good|best) (?:[\w-]+ )?(?:movies|films)", "suggest_movie"),
     (r"(?:show|list|what are|what)(?: me)?(?: the| my)? (?:movies|films|videos) (?:do i have|on my (?:computer|laptop)|i have)|(?:show|list) my (?:movies|films|videos)", "my_movies"),
     (r"(?:play|show|watch|open)(?: me)?(?: the)? trailer (?:of|for) (?P<what>.+)|(?:play|show|watch)(?: me)?(?: the)? (?P<what2>.+?)(?: movie| film)? trailer", "trailer"),

@@ -151,13 +151,14 @@ _index = {name: topic for topic in TOPICS for name in topic[0].split("|")}
 
 def _simple(text: str) -> str:
     text = re.sub(r"\b(?:in )?(?:web development|programming|coding|computer science)$", "", text.lower().strip(" ?.")).strip()
+    text = re.sub(r"(?<=\w) (?:in|of) (?:html|css|javascript|js|node ?js|react|python)$", "", text)
     return re.sub(r"[.\-]", " ", re.sub(r"^(?:an?|the|some) ", "", text)).strip()
 
 
 def topic(question: str) -> tuple[str, str] | None:
     """The spoken and written answer about a coding topic."""
     name = _simple(question)
-    found = _index.get(name) or _index.get(question.lower().strip(" ?.")) or _index.get(re.sub(r"^difference between ", "", name))
+    found = _index.get(question.lower().strip(" ?.")) or _index.get(name) or _index.get(re.sub(r"^difference between ", "", name))
     if not found:
         return None
     _, said, language, example = found
