@@ -38,12 +38,17 @@ While a song or video plays, start with the name: "Nova, pause". The sound of th
 | Coding | what is flexbox · explain closures · difference between let and const |
 | Planning | remind me to study at 6 pm · set a timer for 10 minutes · add buy a notebook to my tasks · take a note |
 | Work in any program | type hello · scroll down · new tab · go back · refresh the page · save the file · switch to Chrome · maximise the window · move the window to the left · print this page · open a private window |
-| Messages | write an email about leave · send a WhatsApp message saying I am late · translate good morning to Telugu |
+| WhatsApp | open WhatsApp, then: go to Shiva Kumar · send message hello how are you · yes. Or at once: send a message to Mahesh saying I am late |
+| Inside what is open | in a folder: open the physics notes · in Settings: search Bluetooth · on Flipkart: search shoes · on a page: click on Python tutorial |
+| Files by topic | search the folder of my passport details · put all files related to deepfake in one folder |
+| Email and languages | write an email about leave · translate good morning to Telugu |
 | News and the day | brief me · what is the news · news about cricket · how is my laptop |
 | Laptop | battery · take a screenshot · open the latest download · show desktop · lock the computer · shut down the computer |
 | Programs | write a Python program to add two numbers · create a web page for my college · change the code to multiply · run the program |
 | Every day | write a leave letter to the principal · book a train ticket · turn on Bluetooth · quiz me · tell me a story · speak slowly |
 | Questions | who is A P J Abdul Kalam · weather in Guntur · time in London · how many days until Republic Day |
+
+The window in front decides what a name means. With WhatsApp open, "open Shiva Kumar" is a person, also when it was heard as "Sivakumar". With a folder open it is a file. After you minimise or close that window, the next one counts. When several names fit, it asks which one. A WhatsApp message is written in the chat first, and it is only sent after your yes. The names and messages are not saved, and they are not given to Gemini.
 
 Two commands can be joined: "open downloads and then play Despacito". Press **Ctrl+Alt+V** in any program to start or pause listening. Without a folder name, "arrange my files" arranges the folder that is open in File Explorer, or Downloads.
 

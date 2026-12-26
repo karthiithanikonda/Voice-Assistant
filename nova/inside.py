@@ -194,7 +194,11 @@ class Inside:
         if not self._whatsapp():
             return Reply("WhatsApp is not ready. Open it, wait until you see your chats, and tell me again.", ok=False)
         rest = re.sub(rf"^{ME}\b", "you", rest, flags=re.I)
-        words, found = rest.split(), chats.look(rest)
+        words = rest.split()
+        for count in range(min(len(words), 5), 0, -1):
+            if name := self._people.get(names.simple(" ".join(words[:count]))):
+                return self._write_to(name, re.sub(r"^(?:that|saying|says)\s+", "", " ".join(words[count:]), flags=re.I))
+        found = chats.look(rest)
         fits = []
         for count in range(1, min(len(words), 5) + 1):
             ranked, _ = names.best(" ".join(words[:count]), found, lambda chat: chat.name, least=0.85)

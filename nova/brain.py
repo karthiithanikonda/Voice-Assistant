@@ -366,7 +366,7 @@ class Brain(Inside, Daily, Programs):
         examples = [
             "open YouTube", "play Naatu Naatu", "close YouTube", "play movie Interstellar", "open downloads", "arrange my files by name", "open Notepad", "stop typing", "stop listening",
             "solve x squared minus 5x plus 6 equals 0", "what is flexbox", "remind me to study at 6 pm", "weather in Guntur",
-            "brief me", "news about cricket", "open Notepad and type hello", "scroll down", "switch to Chrome", "write an email about leave",
+            "brief me", "news about cricket", "open WhatsApp", "send a message to Mahesh saying I am late", "click on Settings", "open Notepad and type hello", "scroll down", "switch to Chrome", "write an email about leave",
         ]  # fmt: skip
         return Reply(
             "I can open and close websites and apps, play songs and movies, type for you, tell the news, arrange your folders, solve maths, explain code, and keep your reminders and notes.",
@@ -1039,7 +1039,7 @@ class Brain(Inside, Daily, Programs):
             return Reply("Select some text first, and then ask me to read it.", ok=False)
         return Reply(plain(text, 3000), text[:3000], "read")
 
-    # Messages. The student always presses Send.
+    # Messages
 
     def whatsapp(self, match) -> Reply:
         """A message without a name is for the chat that is open."""

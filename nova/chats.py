@@ -108,6 +108,8 @@ def _search(page: int, text: str, wanted: str = "") -> list[Chat]:
         still = still + 1 if shown == last else 0
         # The list of all chats stays until the results are ready, and so do the results of the search before.
         if not screen.control(page, r"^search results", screen.GRID) and time.monotonic() < stop:
+            if screen.control(page, r"^no (?:chats|results|contacts)\b.*", screen.TEXT):
+                return []
             continue
         if time.monotonic() > stop or not wanted and still >= (6 if shown == before else 2):
             return found
@@ -122,7 +124,7 @@ def look(said: str) -> list[Chat]:
     _close_forward(page)
     found = {}
     for at, text in enumerate(names.beginnings(said)):
-        if at == 2 and names.best(said, list(found))[0]:
+        if at and (said == "you" or at == 2) and names.best(said, list(found))[0]:
             break  # the third spelling is a rare one
         for chat in _search(page, text):
             found.setdefault(chat.name, chat)
