@@ -36,10 +36,9 @@ class Inside:
 
     def _front(self) -> tuple[str, dict | None]:
         """What kind of window is in front: 'whatsapp', 'folder', 'page' or 'app'."""
-        when, name, _ = self._opened
-        if time.monotonic() - when < 6 and name:  # it is still on its way to the front
-            return ("whatsapp", {}) if "whatsapp" in name.lower() else ("", None)
         window = windows.front_window()
+        if self._on_its_way(window):
+            return ("whatsapp", {}) if "whatsapp" in self._opened[1].lower() else ("", None)
         if window:
             self._was = (time.monotonic(), window)
         elif self._was and time.monotonic() - self._was[0] < 600:  # our own page is in front, so the last window counts
@@ -51,6 +50,20 @@ class Inside:
         if window["class"] == "CabinetWClass":
             return "folder", window
         return ("page" if window["program"] in windows.BROWSERS else "app"), window
+
+    def _on_its_way(self, window: dict | None) -> bool:
+        """Whether something that was just opened is not in front yet, so that the window in front says nothing."""
+        when, name, before = self._opened
+        since = time.monotonic() - when
+        if not name or since > 5 or window and window["handle"] not in before:
+            return False
+        # A website opens as a tab in a window that was there before.
+        return not (window and window["program"] in windows.BROWSERS and since > 2.5)
+
+    def _arrive(self) -> None:
+        """'Open Settings and search Bluetooth': wait for Settings before searching in it."""
+        while "whatsapp" not in self._opened[1].lower() and self._on_its_way(windows.front_window()):
+            time.sleep(0.2)
 
     def _chatting(self) -> bool:
         return self._front()[0] == "whatsapp"
@@ -318,8 +331,9 @@ class Inside:
         if on := re.fullmatch(r"(.+?)(?:'s)? (?:(?:contact|chat|profile|number)(?: (?:in|on|from)(?: the)? whats ?app)?|(?:in|on|from)(?: the)? whats ?app(?: contacts?)?)", what, re.I):
             if windows.find_app("whatsapp") or self._chatting():
                 return self._person(on[1], self._open_person)
-        if not self._general(text):
+        if not self._general(text) or searching and self._last_site():
             return None
+        self._arrive()
         kind, window = self._front()
         if kind != "folder" and _topic(what) and not self._known(what) and not self._known(_topic(what)):
             # "Open the marks file" and "find my resume" are about this computer, wherever the student is.
@@ -355,7 +369,7 @@ class Inside:
     def _in_page(self, window: dict, what: str, searching: bool) -> Reply | None:
         site = web.site_in(window["title"])
         if searching:
-            if site or self._last_site():
+            if site:
                 return None  # the search rule knows how to search this website
             return self._search_box(window, what)
         if self._known(what) or re.search(r"\b(?:website|site|folder|app|file)$", what, re.I):
@@ -404,7 +418,8 @@ class Inside:
         text, what = match[0], match["what"].strip()
         if not self._general(text):
             return None
-        kind, window = self._front()
+        self._arrive()
+        _, window = self._front()
         if not window:
             return None
         found = screen.named(window["handle"], what, least=0.85)
