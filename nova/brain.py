@@ -66,7 +66,23 @@ class Brain:
                 replies[-1].kind, replies[-1].data, all(reply.ok for reply in replies),
             )  # fmt: skip
         text = parts[0]
-        return self._one(text) or self._question(text, said, history, from_ai)
+        if reply := self._one(text):
+            return reply
+        if (command := self._command_inside(text)) and (reply := self._one(self._split(command)[0])):
+            return reply
+        return self._question(text, said, history, from_ai)
+
+    @staticmethod
+    def _command_inside(text: str) -> str | None:
+        """The microphone can add up to three wrong words before a command, as in 'Lenovo open YouTube'."""
+        words = text.split()
+        for count in range(1, min(4, len(words) - 1)):
+            before = " ".join(words[:count]).lower()
+            if re.search(r"\b(?:who|what|which|where|when|why|how|is|are|do|does|did|not|never|to|a|an|the|define|explain|describe)\b|n't\b", before):
+                return None
+            if re.match(r"(?:open|close|play|search|google|remind|arrange|start|launch|set|show|increase|decrease|create)\b", words[count], re.I):
+                return " ".join(words[count:])
+        return None
 
     def _one(self, text: str) -> Reply | None:
         for pattern, action in self._rules:

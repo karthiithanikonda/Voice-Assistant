@@ -5,6 +5,7 @@ import pytest
 
 from nova import ai, clock
 from nova.store import lock_secret
+from nova.text import tidy
 
 SITES = [
     ("hey nova open youtube", "https://www.youtube.com"),
@@ -47,6 +48,23 @@ def test_answers(brain, said, kind, start):
     reply = brain.handle(said)
     assert reply.kind == kind
     assert reply.say.startswith(start)
+
+
+@pytest.mark.parametrize("said", ["Lenovo open YouTube", "Innova open YouTube", "in over open youtube", "pehnawa open YouTube", "hey no va open youtube", "Hey Nawa, open youtube"])
+def test_understands_a_misheard_name(brain, did, said):
+    assert brain.handle(said).ok
+    assert did == [("url", "https://www.youtube.com")]
+
+
+@pytest.mark.parametrize("said", ["don't open youtube", "how to open youtube", "never open youtube"])
+def test_does_not_open_when_that_was_not_asked(brain, did, said):
+    brain.handle(said)
+    assert ("url", "https://www.youtube.com") not in did
+
+
+def test_keeps_words_that_only_look_like_the_name():
+    assert tidy("innova car price") == "innova car price"
+    assert tidy("open innova website") == "open innova website"
 
 
 def test_tells_about_a_movie(brain, monkeypatch):

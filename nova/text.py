@@ -90,11 +90,36 @@ def tidy(text: str, name: str = "Nova") -> str:
     return re.sub(r"(?<=[\w)])[.?!]+$", "", text).strip()
 
 
+# What a command or a question can start with, after the assistant's name.
+STARTS = re.compile(
+    r"(?:please|can|could|would|will|open|close|play|pause|stop|search|find|google|visit|go|start|launch|show|tell|give|set|turn|mute|unmute|increase|"
+    r"decrease|create|make|add|take|remind|wake|arrange|organi[sz]e|sort|clean|undo|lock|minimi[sz]e|suggest|solve|calculate|convert|differentiate|"
+    r"integrate|explain|define|describe|help|weather|time|what|what's|who|where|when|why|how|which)\b",
+    re.I,
+)
+
+
+def _sound(text: str) -> str:
+    """Only the consonants matter, because speech recognition often mixes up vowels, v and w."""
+    return re.sub(r"[^a-z]", "", re.sub(r"[aeiou]+", "a", text.lower().replace("w", "v").replace("y", "")))
+
+
+def _misheard(text: str, name: str) -> str | None:
+    """'Innova open YouTube' and 'pehnawa open YouTube' are 'Nova' and 'Hey Nova'. Returns what follows the name."""
+    words, wanted = text.split(), _sound(name)
+    for count in range(1, min(4, len(words))):
+        rest = " ".join(words[count:])
+        if len(wanted) > 2 and _sound("".join(words[:count])).endswith(wanted) and STARTS.match(rest):
+            return rest
+    return None
+
+
 def strip_wake(text: str, name: str) -> tuple[bool, str]:
     """Find 'Nova' or 'Hey Nova' at the start. Returns whether it was there, and the rest."""
     found = re.match(rf"\s*(?:(?:hey|hi|hello|ok|okay)[\s,]+)?{re.escape(name)}\b[\s,.!?]*", text, re.I)
     if not found:
-        return False, text
+        rest = _misheard(text, name)
+        return rest is not None, text if rest is None else rest
     rest = text[found.end() :].strip()
     return True, rest or ("hello" if re.match(r"\s*(?:hey|hi|hello)\b", text, re.I) else "")
 

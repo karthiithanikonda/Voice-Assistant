@@ -9,6 +9,14 @@ const PROBLEMS = {
   network: 'Speech needs the internet. Please check the connection.',
 };
 
+const sound = text => text.toLowerCase().replaceAll('w', 'v').replaceAll('y', '').replace(/[aeiou]+/g, 'a').replace(/[^a-z]/g, '');
+
+/** Whether one of the first words sounds like the assistant's name. */
+function soundsLike(words, name) {
+  const parts = words.split(/\s+/), wanted = sound(name);
+  return wanted.length > 2 && [1, 2, 3].some(count => parts.length > count && sound(parts.slice(0, count).join('')).endsWith(wanted));
+}
+
 export const voice = new class extends EventTarget {
   state = 'idle';
   levels = null; // loudness by pitch, while listening
@@ -75,7 +83,11 @@ export const voice = new class extends EventTarget {
     if (!wake) return this.dispatchEvent(new CustomEvent('command', { detail: words }));
     const name = state.settings.assistant_name || 'Nova';
     const called = words.match(new RegExp(`^\\s*(?:(?:hey|hi|hello|ok|okay)[\\s,]+)?${name}\\b[\\s,.!?]*(.*)`, 'i'));
-    if (!called) return;
+    // Speech recognition often writes "Hey Nova" as "Innova" or "pehnawa". The server removes such a name from the command.
+    if (!called) {
+      if (soundsLike(words, name)) this.dispatchEvent(new CustomEvent('command', { detail: words }));
+      return;
+    }
     if (called[1]) this.dispatchEvent(new CustomEvent('command', { detail: called[1] }));
     else this.listen();
   }
