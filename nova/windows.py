@@ -213,6 +213,17 @@ def close_app(spoken: str) -> int:
     return len(found)
 
 
+def close_folder(name: str) -> bool:
+    """Close the File Explorer window or tab that shows this folder. Other folders stay open."""
+    for window in windows():
+        if window["class"] == "CabinetWClass" and window["title"].lower().startswith(name.lower()):
+            if re.search(r" more tabs?\b", window["title"]):
+                return _bring_forward(window["handle"]) and bool(keys("ctrl", "w"))
+            _ask_to_close(window)
+            return True
+    return False
+
+
 def browser_windows() -> list[dict]:
     return [window for window in windows() if window["program"] in BROWSERS]
 

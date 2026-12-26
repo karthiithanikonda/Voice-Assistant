@@ -91,3 +91,12 @@ def test_arranges_the_folder_that_is_open(brain, home, monkeypatch):
     (home / "Documents" / "a.pdf").write_text("x")
     monkeypatch.setattr("nova.windows.explorer_folder", lambda: str(home / "Documents"))
     assert "in Documents" in brain.handle("arrange my files by type").say
+
+
+def test_arranges_the_folder_that_was_just_opened(brain, home, did):
+    (home / "Documents" / "a.pdf").write_text("x")
+    brain.handle("open my documents folder")
+    assert "in Documents by name" in brain.handle("arrange my files by name").say
+    brain.handle("no")
+    brain.handle("close documents")
+    assert did[-1] == ("close_folder", "Documents")

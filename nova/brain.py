@@ -90,6 +90,7 @@ class Brain(Daily):
         self._lock = threading.Lock()
         self._last: tuple[float, str] = (0.0, "")  # the website or app that "close it" means
         self._played: tuple[str, int] = ("", 0)  # the last search for a video, and which result was played
+        self._folder: tuple[float, Path | None] = (0.0, None)  # the folder that was opened last
         self._music = False  # whether something was playing while the last command was said
         self._writing: dict | None = None  # the window that gets what is said, and the length of what was written last
         self._opened = (0.0, "", set())  # when an app or website was opened, its name, and the windows there were before
@@ -264,6 +265,8 @@ class Brain(Daily):
             elif pending:
                 self._pending = None  # any other command drops the question
                 return Reply("Okay, I left it as it is.") if re.fullmatch(NO, text, re.I) else None
+            elif re.fullmatch(r"no|nope|never ?mind|leave it", text, re.I):
+                return Reply("Okay.")
             else:
                 # Gemini may have asked something, so a yes is then part of that conversation.
                 return Reply("There is nothing waiting for a yes.") if re.fullmatch(YES, text, re.I) and not ai.ready(self.store) else None
@@ -468,7 +471,7 @@ class Brain(Daily):
         wants_folder = re.search(r"\b(?:folder|directory)$", name, re.I)
         wants_site = re.search(r"\b(?:website|web site|site|web page)$", name, re.I)
         if not wants_site and (place := files.known(name)):
-            files.show(place)
+            self._show_folder(place)
             return Reply(f"Opening your {place.name} folder.", kind="open")
         if not wants_folder:
             if url := web.address(name):
@@ -481,7 +484,7 @@ class Brain(Daily):
             if site:
                 return self._visit(web.SITES[site], site)
         if not wants_site and (folder := files.folder_named(name)) and (wants_folder or folder.name.lower() == name.lower()):
-            files.show(folder)
+            self._show_folder(folder)
             return Reply(f"Opening the folder {folder.name}.", kind="open")
         if wants_folder:
             return Reply(f"I could not find a folder called {re.sub(r' (?:folder|directory)$', '', name)}.", ok=False)
@@ -490,6 +493,13 @@ class Brain(Daily):
             return Reply(f"Opening {found[0].name}.", kind="open")
         name = re.sub(r"\s+(?:website|web site|site|web page|app)$", "", name, flags=re.I)
         return self._visit(web.first_result(name), name)
+
+    def _show_folder(self, folder: Path) -> None:
+        before = {window["handle"] for window in windows.windows()}
+        files.show(folder)
+        self._folder = (time.monotonic(), folder)
+        self._last = (time.monotonic(), folder.name)
+        threading.Thread(target=windows.wait_for_app, args=("file explorer", before), daemon=True).start()
 
     def _visit(self, url: str, name: str) -> Reply:
         shown = name if "." in name else name.title() if name.islower() and len(name) > 3 else name
@@ -564,7 +574,12 @@ class Brain(Daily):
         if re.fullmatch(r"(?:google )?chrome|(?:microsoft )?edge|browser|firefox|brave", name, re.I):
             return self.close_web(None)
         if files.known(name) or re.search(r"\bfolders?$", name, re.I):
-            name = "file explorer"
+            shown = files.known(name)
+            if windows.close_folder(shown.name if shown else re.sub(r"\s*\bfolders?$", "", name, flags=re.I)):
+                return Reply(f"Closed {name}.", kind="close")
+            return Reply(f"I could not find {name} open.", ok=False)
+        if windows.close_folder(name):
+            return Reply(f"Closed {name}.", kind="close")
         if count := windows.close_app(name):
             return Reply(f"Closed {name}." if count == 1 else f"Closed {count} {name} windows.", kind="close")
         # Google opens under other titles, such as "cats - Google Search".
@@ -727,8 +742,9 @@ class Brain(Daily):
         name = re.sub(r"^(?:all )?(?:of )?(?:the |my )?(?:files|folders|everything)?(?: and (?:files|folders))?\s*(?:in|on|inside|of|from)?\s*(?:the |my )?|\s+files$", "", name, flags=re.I).strip()
         # Without a name it is the folder that is open in File Explorer.
         if not name or re.fullmatch(r"(?:(?:this|that|file|the|my|current|open) ?)*(?:folder|explorer|file explorer|expoler|files?|it|here|computer|laptop|this|that|system)?", name, re.I):
-            opened = windows.explorer_folder()
-            folder = Path(opened) if opened and Path(opened).is_dir() else files.known("downloads")
+            when, last = self._folder
+            opened = None if last and time.monotonic() - when < 60 else windows.explorer_folder()
+            folder = Path(opened) if opened and Path(opened).is_dir() else last if last and time.monotonic() - when < 600 else files.known("downloads")
         else:
             folder = files.folder_named(name)
         if not folder:
