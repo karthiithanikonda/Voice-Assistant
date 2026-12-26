@@ -13,6 +13,7 @@ from .text import Reply
 
 NUMBERS = {"first": 0, "1st": 0, "one": 0, "1": 0, "second": 1, "2nd": 1, "two": 1, "2": 1, "third": 2, "3rd": 2, "three": 2, "3": 2, "fourth": 3, "4th": 3, "four": 3, "4": 3}
 HIM = r"(?:him|her|them|this (?:person|chat|contact|number|group)|that person|the same person)"
+ME = r"(?:me|my ?self|yourself)"
 # These commands say nothing about where to look, so the window in front decides.
 GENERAL = {"open", "search", "open_file", "find_file", "type_text", "whatsapp"}
 ONLY_IN_CHAT = {"message_in_chat", "message_here", "send_it"}
@@ -116,8 +117,7 @@ class Inside:
         said = re.sub(r"(?:'s)?(?:\s+(?:contact|chat|profile|conversation|messages?|number|name|dp))+$|^(?:the |my )?(?:chat|contact|profile|conversation) (?:of|with|for) |^my (?=\w)", "", said.strip(), flags=re.I)
         if not self._whatsapp():
             return Reply("WhatsApp is not ready. Open it, wait until you see your chats, and tell me again.", ok=False)
-        if re.fullmatch(r"me|myself|my ?self|you|own|my own|my number|my own number|message yourself", said, re.I):
-            said = "you"  # WhatsApp calls the student's own chat "Name (You)"
+        said = _myself(said)
         if re.fullmatch(HIM, said, re.I):
             name = chats.current()
             return then(name) if name else Reply("Open the person's chat first. Say: open, and then the name.", ok=False)
@@ -174,6 +174,7 @@ class Inside:
             return self._person("him", lambda name: self._write_to(name, rest[him.end() :]))
         if not self._whatsapp():
             return Reply("WhatsApp is not ready. Open it, wait until you see your chats, and tell me again.", ok=False)
+        rest = re.sub(rf"^{ME}\b", "you", rest, flags=re.I)
         words, found = rest.split(), chats.look(rest)
         fits = []
         for count in range(1, min(len(words), 5) + 1):
@@ -199,11 +200,12 @@ class Inside:
             return Reply("WhatsApp is not ready. Open it, wait until you see your chats, and tell me again.", ok=False)
         if re.fullmatch(HIM, match["who"], re.I):
             return self._person("him", lambda name: self._write_to(name, match["what"]))
-        found = chats.look(match["who"])
+        who = _myself(match["who"])
+        found = chats.look(who)
         name = chats.current() if here else None
-        if name and not names.best(match["who"], found, lambda chat: chat.name, least=0.88)[0]:
+        if name and not names.best(who, found, lambda chat: chat.name, least=0.88)[0]:
             return self._write_to(name, re.sub(r"^send (?:an? |the )?(?:message |msg |text )?", "", match[0], flags=re.I))
-        return self._which(match["who"], found, lambda name: self._write_to(name, match["what"]))
+        return self._which(who, found, lambda name: self._write_to(name, match["what"]))
 
     def message_here(self, match) -> Reply | None:
         """'Send message hello' and 'type hello' in the chat that is open."""
@@ -397,6 +399,11 @@ class Inside:
         if not found:
             return Reply(f"I do not see {what} in this window.", ok=False)
         return self._press(window, found)
+
+
+def _myself(said: str) -> str:
+    """WhatsApp calls the student's own chat "Name (You)"."""
+    return "you" if re.fullmatch(rf"{ME}|you|own|my own|my number|my own number", said.strip(), re.I) else said
 
 
 def _spoken(name: str) -> str:

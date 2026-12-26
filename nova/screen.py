@@ -132,7 +132,7 @@ def fill(box: Control, text: str, handle, enter: bool = False) -> bool:
         if windows.foreground() != handle:
             return False
         windows.press("ctrl", "a")
-        if not windows.paste(text):
+        if not windows.paste(text) and not windows.type_letters(text, [handle]):
             return False
     if enter:
         windows.press("enter")

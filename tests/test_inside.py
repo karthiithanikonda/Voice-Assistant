@@ -4,7 +4,7 @@ import pytest
 
 from nova import chats, names, screen, windows
 
-PEOPLE = ["Shiva Kumar (IT) 3rd year", "Siva Reddy", "Mahesh", "Lakshmi", "College Friends", "Ravi Teja"]
+PEOPLE = ["Shiva Kumar (IT) 3rd year", "Siva Reddy", "Mahesh", "Lakshmi", "College Friends", "Ravi Teja", "Asha (You)"]
 
 
 def window(title="WhatsApp", program="whatsapp.root.exe", kind="WinUIDesktopWin32WindowClass"):
@@ -66,7 +66,7 @@ def test_a_name_in_whatsapp_opens_that_chat(brain, did, chat, said):
     ("said", "who", "text"),
     [
         ("send message to shiva kumar hello how are you", PEOPLE[0], "Hello how are you"), ("send a message to mahesh saying I will be late", "Mahesh", "I will be late"),
-        ("send hi to laxmi", "Lakshmi", "Hi"), ("message ravi teja where are you", "Ravi Teja", "Where are you"), ("tell mahesh that I am coming", "Mahesh", "I am coming"),
+        ("send hi to laxmi", "Lakshmi", "Hi"), ("message ravi teja where are you", "Ravi Teja", "Where are you"), ("message myself buy milk", "Asha (You)", "Buy milk"), ("send hi to myself", "Asha (You)", "Hi"), ("tell mahesh that I am coming", "Mahesh", "I am coming"),
         ("send a whatsapp message to mahesh saying good morning", "Mahesh", "Good morning"),
     ],
 )  # fmt: skip

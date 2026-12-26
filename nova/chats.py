@@ -14,6 +14,7 @@ from .screen import BUTTON, DATA_ITEM, EDIT
 log = logging.getLogger(__name__)
 
 SEARCH_BOX = r"^search\b|^ask meta ai or search"
+FILLED_BOX = SEARCH_BOX + "|^$"  # it loses its name while something is written in it
 WRITE_BOX = r"^type (?:a )?message"
 WHEN = r"\s*(?:\d{1,2}:\d\d(?:\s*[ap]\.?m\.?)?|yesterday|today|(?:mon|tues|wednes|thurs|fri|satur|sun)day|\d{1,2}[/.-]\d{1,2}[/.-]\d{2,4})\s*$"
 HEADINGS = {"chats", "contacts", "messages", "groups in common", "channels", "photos", "links", "videos", "documents"}
@@ -59,7 +60,7 @@ def _front() -> bool:
 def ready(seconds: float = 0) -> bool:
     """Whether WhatsApp is open and signed in. Can wait while it starts."""
     page = _page(seconds)
-    return bool(page and screen.control(page, SEARCH_BOX, EDIT, seconds=seconds))
+    return bool(page and screen.control(page, FILLED_BOX, EDIT, seconds=seconds))
 
 
 def _close_forward(page: int) -> None:
@@ -91,7 +92,7 @@ def _rows(page: int) -> list[Chat]:
 
 def _search(page: int, text: str, wanted: str = "") -> list[Chat]:
     """Type in the search box and wait until the list stops changing, or until it shows the wanted name."""
-    box = screen.control(page, SEARCH_BOX + "|^$", EDIT)
+    box = screen.control(page, FILLED_BOX, EDIT)
     if not box:
         return []
     before = [chat.name for chat in _rows(page)]
@@ -119,6 +120,7 @@ def look(said: str) -> list[Chat]:
     for text in names.beginnings(said):
         for chat in _search(page, text):
             found.setdefault(chat.name, chat)
+    _clear(page)
     return list(found.values())
 
 
@@ -161,7 +163,7 @@ def open_chat(name: str) -> bool:
 
 
 def _clear(page: int) -> None:
-    box = screen.control(page, SEARCH_BOX + "|^$", EDIT)
+    box = screen.control(page, FILLED_BOX, EDIT)
     if box and box.text.strip():
         box.put("")
 
@@ -174,10 +176,12 @@ def write(name: str, text: str) -> bool:
         return False
     box.focus()
     time.sleep(0.15)
-    if windows.foreground() not in [window["handle"] for window in windows_of()]:
+    mine = [window["handle"] for window in windows_of()]
+    if windows.foreground() not in mine:
         return False
     windows.press("ctrl", "a")
-    if not windows.paste(text):
+    # Enter would send it, so a typed message stays on one line.
+    if not windows.paste(text) and not windows.type_letters(text.replace("\n", " "), mine):
         return False
     for _ in range(8):
         time.sleep(0.2)

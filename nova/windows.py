@@ -492,10 +492,16 @@ def write(text: str, only=None) -> str | None:
     # Notepad loses letters that arrive quickly, so paste. The calculator only takes keys.
     if window["title"] != "Calculator" and paste(text):
         return window["title"]
+    type_letters(text, [window["handle"]])
+    return window["title"]
+
+
+def type_letters(text: str, places: list) -> bool:
+    """Type letter by letter, for boxes that cannot be pasted in, and when the clipboard holds a picture that must stay."""
     raw = text.encode("utf-16-le")
     for at in range(0, len(raw), 2):
-        if user32.GetForegroundWindow() != window["handle"]:
-            break  # the student moved to another window, so stop typing
+        if user32.GetForegroundWindow() not in places:
+            return False  # the student moved to another window, so stop typing
         letter = int.from_bytes(raw[at : at + 2], "little")
         if letter == 10:
             press("enter")
@@ -505,7 +511,7 @@ def write(text: str, only=None) -> str | None:
             stroke.type, stroke.data.key.scan, stroke.data.key.flags = 1, letter, flags
         user32.SendInput(2, strokes, ctypes.sizeof(_Input))
         time.sleep(0.015)
-    return window["title"]
+    return True
 
 
 def wait_for_app(name: str, before: set, seconds: float = 10):
