@@ -41,6 +41,7 @@ While a song or video plays, start with the name: "Nova, pause". The sound of th
 | Messages | write an email about leave · send a WhatsApp message saying I am late · translate good morning to Telugu |
 | News and the day | brief me · what is the news · news about cricket · how is my laptop |
 | Laptop | battery · take a screenshot · open the latest download · show desktop · lock the computer · shut down the computer |
+| Every day | write a leave letter to the principal · book a train ticket · turn on Bluetooth · quiz me · tell me a story · speak slowly |
 | Questions | who is A P J Abdul Kalam · weather in Guntur · time in London · how many days until Republic Day |
 
 Two commands can be joined: "open downloads and then play Despacito". Press **Ctrl+Alt+V** in any program to start or pause listening. Without a folder name, "arrange my files" arranges the folder that is open in File Explorer, or Downloads.
@@ -81,6 +82,7 @@ nova/
   web.py               websites, YouTube, Wikipedia, weather
   windows.py           apps, windows, tabs, sound, power
   files.py             folders, search, arranging, undo
+  daily.py             letters, bookings, settings, stories and a quiz
   knowledge.py         answers that work offline
   coding.py            runs Node.js without access to files
   clock.py             times and dates in plain English

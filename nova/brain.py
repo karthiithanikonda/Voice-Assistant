@@ -15,6 +15,8 @@ from pathlib import Path
 from urllib.parse import quote, urlencode
 
 from . import ai, clock, files, knowledge, maths, web, windows
+from .daily import RULES as DAILY_RULES
+from .daily import Daily
 from .store import Store, now
 from .text import Reply, digits, plain, strip_wake, tidy
 
@@ -80,7 +82,7 @@ NO_WINDOW = "Click the window you want first. Then tell me from the circle at th
 GONE = "I could not do that. It only works on Windows."
 
 
-class Brain:
+class Brain(Daily):
     def __init__(self, store: Store, notify: Callable[[dict], None] = lambda event: None):
         self.store = store
         self.notify = notify  # tells the page and the bar about changes
@@ -91,7 +93,7 @@ class Brain:
         self._music = False  # whether something was playing while the last command was said
         self._writing: dict | None = None  # the window that gets what is said, and the length of what was written last
         self._opened = (0.0, "", set())  # when an app or website was opened, its name, and the windows there were before
-        self._rules = [(re.compile(pattern, re.I), getattr(self, name)) for pattern, name in RULES]
+        self._rules = [(re.compile(pattern, re.I), getattr(self, name)) for pattern, name in DAILY_RULES + RULES]
 
     # Entry point
 
@@ -145,7 +147,7 @@ class Brain:
                 return text or "hello"
         if name_only or music:
             return None
-        if re.match(ASKS, first, re.I) and len(first.split()) > 2 or re.match(VERBS + r"\b", first, re.I) and len(first.split()) > 1:
+        if re.match(ASKS, first, re.I) and len(first.split()) > (1 if re.match("define|explain|describe", first, re.I) else 2) or re.match(VERBS + r"\b", first, re.I) and len(first.split()) > 1:
             return first
         # Telugu and Hindi are understood by Gemini.
         return first if ai.ready(self.store) and re.search(r"[^\x00-\u024F]", first) else None
@@ -173,6 +175,8 @@ class Brain:
         text = self._split(text)[0]
         for pattern, action in self._rules:
             if action.__name__ != "coding" and pattern.fullmatch(text):
+                if action.__name__ == "quiz_answer":
+                    return bool(self._question_asked)
                 return action.__name__ != "small_talk" or bool(re.match(r"(?:hello |hi )?how are you|thank", text, re.I))
         return bool(self._command_inside(text) or knowledge.topic(text) and re.match(ASKS, text, re.I) or maths.answer(text))
 
@@ -458,9 +462,9 @@ class Brain:
         if 1 < len(pieces) <= 5 and all(web.site_name(p) or web.address(p) or files.known(p) or windows.find_app(p) for p in pieces):
             opened = [self._open_one(piece) for piece in pieces]
             return Reply("Opening " + " and ".join(pieces) + ".", ok=all(reply.ok for reply in opened), kind="open")
-        return self._open_one(name)
+        return self._open_one(name, mine=bool(re.match(r"\w+ (?:up )?my ", match[0], re.I)))
 
-    def _open_one(self, name: str) -> Reply:
+    def _open_one(self, name: str, mine: bool = False) -> Reply:
         wants_folder = re.search(r"\b(?:folder|directory)$", name, re.I)
         wants_site = re.search(r"\b(?:website|web site|site|web page)$", name, re.I)
         if not wants_site and (place := files.known(name)):
@@ -481,6 +485,9 @@ class Brain:
             return Reply(f"Opening the folder {folder.name}.", kind="open")
         if wants_folder:
             return Reply(f"I could not find a folder called {re.sub(r' (?:folder|directory)$', '', name)}.", ok=False)
+        if not wants_site and mine and (found := files.find(name, folders=False, count=1)):
+            files.show(found[0])
+            return Reply(f"Opening {found[0].name}.", kind="open")
         name = re.sub(r"\s+(?:website|web site|site|web page|app)$", "", name, flags=re.I)
         return self._visit(web.first_result(name), name)
 
@@ -748,6 +755,8 @@ class Brain:
     def undo(self, match) -> Reply:
         result = files.undo(self.store)
         if not result:
+            if match[0].lower() in ("undo", "undo it", "undo that") and windows.keys("ctrl", "z"):
+                return Reply("Undone.")
             return Reply("There is no arrangement to undo.")
         self.notify({"type": "files"})
         missed = f" {len(result['failed'])} could not be moved back." if result["failed"] else ""
@@ -808,7 +817,7 @@ class Brain:
     def brightness(self, match) -> Reply:
         text = digits(match[0].lower())
         level = re.search(r"(\d+)", text)
-        percent = min(int(level[1]), 100) if level else 100 if re.search(r"\b(?:full|max|maximum)\b", text) else 80 if re.search("increase|up|brighter", text) else 30
+        percent = min(int(level[1]), 100) if level else 100 if re.search(r"\b(?:full|max|maximum)\b", text) else 80 if re.search("increase|up|raise|brighter", text) else 30
         done = windows.brightness(percent)
         return Reply(f"Brightness is at {percent} percent." if done else "This screen does not let me change its brightness.", ok=done)
 
@@ -1091,14 +1100,24 @@ class Brain:
                     return Reply(plain(article["text"], 320), show, "article", article)
             except ConnectionError:
                 problem = problem or "I could not reach the internet to look that up."
+            personal = re.search(r"\b(?:you|your|we|our|i|my|me|he|she|his|her|they|their|this|that|these|those)\b", text, re.I)
+            if not problem and asks and words > 2 and not personal:  # talk between people is not worth a new tab
+                return self._google(text)
             return Reply(
                 problem or "I don't have a good answer to that. Shall I search Google? Say: search it.",
                 kind="unknown", ok=False, data={"search": text, "ai_ready": ai.ready(self.store)},
             )  # fmt: skip
+        if not problem and words > 3 and re.match(r"(?:write|make|create|prepare|generate|explain|tell|show|solve)\b", text, re.I):
+            return self._google(text)
         return Reply(
             problem or "I did not understand that. Say it another way, or say help to see what I can do.",
             kind="unknown", ok=False, data={"search": text, "ai_ready": ai.ready(self.store)},
         )  # fmt: skip
+
+    @staticmethod
+    def _google(text: str) -> Reply:
+        web.open_url(web.search_url("google", text))
+        return Reply("Here is what Google found.", kind="open", data={"search": text})
 
     def search_last(self, match) -> Reply:
         asked = [row["text"] for row in self.store.recent(6) if row["role"] == "user"]
@@ -1131,6 +1150,7 @@ RULES = [
     (r"(?:what(?:'s| is) the time|what time is it|time|tell me the time|current time|the time)(?: now| right now| please)?(?: (?:in|at) (?P<place>.+))?", "time"),
     (r"(?:what(?:'s| is) )?(?:the )?(?:current )?time (?:now )?in (?P<place>.+?)(?: now| right now)?", "time"),
     (r"(?:what(?:'s| is) )?(?:the |today's )?(?:date|day)(?: is it)?(?: today)?|what day is (?:it|today)(?: today)?|which day is (?:it|today)|(?:what(?:'s| is) )?(?:the date|the day|date|day) (?P<day>tomorrow|yesterday)", "date"),
+    (r"(?:what|which) (?:day|date) (?:is|was|will be) (?:it )?(?P<day>tomorrow|yesterday)", "date"),
     (r"(?:what|which) (?:day|date) is (?P<what>.+)|how many days (?:are )?(?:left )?(?:until|till|to|for) (?P<what2>.+)", "day_count"),
     (r"(?:set|start|put)(?: me)?(?: an?| the)?(?: [\w. -]+?)? timer(?: for| of)?(?: .+)?|timer (?:for )?.+", "timer"),
     (r"(?:start|begin)(?: an?| my| the)?(?: [\w. -]+?)? ?(?:study|focus|pomodoro)(?: session| timer| mode)?(?: (?:for|of) .+)?", "study_session"),
@@ -1163,7 +1183,7 @@ RULES = [
     # Messages
     (r"(?:send|write|type|open)(?: an?| the)? (?:whats ?app(?: message| text)?|message on whats ?app)(?: to [\w ]+?)?(?:,? (?:saying|that says|that)|:) (?P<what>.+)", "whatsapp"),
     (r"(?:send|write|compose|draft)(?: an?| the)? (?:e-?mail|mail|gmail)(?: to (?P<to>.+?))?(?: (?:about|regarding|for|on|with (?:the )?subject) (?P<subject>.+?))?(?:,? (?:saying|that says) (?P<body>.+))?", "email"),
-    (r"(?:translate|how (?:do|can) (?:you|i|we) say|what is) (?P<what>.+?) (?:in ?to|to|in) (?P<language>telugu|hindi|english|tamil|kannada|malayalam|marathi|bengali|gujarati|urdu|punjabi|french|german|spanish|japanese|korean|chinese|arabic|sanskrit)", "translate"),
+    (r"(?:translate|how (?:do|can) (?:you|i|we) say|how to say|what is) (?P<what>.+?) (?:in ?to|to|in) (?P<language>telugu|hindi|english|tamil|kannada|malayalam|marathi|bengali|gujarati|urdu|punjabi|french|german|spanish|japanese|korean|chinese|arabic|sanskrit)", "translate"),
     # News, the day and small things
     (r"(?:tell me |show me |read(?: me)? |give me |what(?:'s| is|s) |what are )?(?:the |today's )?(?:latest |top |breaking )?(?:news|headlines)(?: today| now)?(?: (?:about|on|in|of|for) (?P<what>.+))?|(?:tell me |show me |give me |what(?:'s| is) )?(?:the )?(?:latest )?(?!(?:open|close|go|visit|search|find|play|google|start)\b)(?P<what2>\w+(?: \w+)?) news", "news"),
     (r"brief me|(?:give me |tell me |read )?(?:my |the |a )?(?:daily |morning |today's )?(?:briefing|day plan)|start my day|(?:what(?:'s| is)|how(?:'s| is)) my day(?: look(?:ing)? like| today)?|what do i have today", "briefing"),
@@ -1219,9 +1239,9 @@ RULES = [
     # Opening
     (r"(?:open|launch|start|run|visit|go to|show me|bring up|take me to)(?: up)?(?: the| my)? (?P<what>.+)", "open"),
     # Short ways of saying it, and commands whose first word was not heard
-    (rf"(?P<what>{SITE_WORD}|{FOLDER_WORD})(?: (?:open|kholo|open karo|open chey|open cheyi|open it))?", "open"),
-    (r"(?P<what>(?!(?:who|what|which|where|when|why|how|do|does|did|is|are|can)\b)[\w .]+?) (?:open|kholo)(?: karo| chey| cheyi| it)?", "open"),
-    (r"(?P<what>(?!(?:who|what|which|where|when|why|how|do|does|did|is|are|can)\b)[\w .]+?) (?:close|band)(?: karo| chey| cheyi| it)?", "close"),
+    (rf"(?P<what>{SITE_WORD}|{FOLDER_WORD})(?: (?:open|kholo|open karo|open chey|open cheyi|open cheyyi|open cheyandi|open it))?", "open"),
+    (r"(?P<what>(?!(?:who|what|which|where|when|why|how|do|does|did|is|are|can)\b)[\w .]+?) (?:open|kholo)(?: karo| chey| cheyi| cheyyi| cheyandi| cheyyandi| chesey| it)?", "open"),
+    (r"(?P<what>(?!(?:who|what|which|where|when|why|how|do|does|did|is|are|can)\b)[\w .]+?) (?:close|band)(?: karo| chey| cheyi| cheyyi| cheyandi| cheyyandi| chesey| it)?", "close"),
     (r"(?P<what>(?!(?:who|what|which|where|when|why|how|is|are|was|do|does|did|can|tell|explain|open|close|stop|i|my|the best|this|that)\b).+? (?:songs?|music|video songs?|videos?|paata|patalu))(?: (?:on|in) (?P<site>youtube|you tube|spotify))?(?: play)?", "play"),
     (r"(?P<what>(?!(?:who|what|which|where|when|why|how|is|are|was|do|does|did|can|tell|explain|open|close|stop|i|my|this|that)\b).+?) (?:trailer|teaser)", "trailer"),
     (r"(?P<what>(?!(?:who|what|which|where|when|why|how|is|are|was|do|does|did|can|tell|explain|open|close|stop|i|my|this|that|good|best|an?|the)\b).+?) (?:full )?(?:movie|film|cinema)", "play_movie"),

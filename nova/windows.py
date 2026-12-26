@@ -35,6 +35,11 @@ if WINDOWS:
     kernel32.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
     kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
     kernel32.QueryFullProcessImageNameW.argtypes = [wintypes.HANDLE, wintypes.DWORD, wintypes.LPWSTR, ctypes.POINTER(wintypes.DWORD)]
+    kernel32.GlobalAlloc.restype = kernel32.GlobalLock.restype = user32.GetClipboardData.restype = ctypes.c_void_p
+    kernel32.GlobalAlloc.argtypes = [wintypes.UINT, ctypes.c_size_t]
+    kernel32.GlobalLock.argtypes = kernel32.GlobalUnlock.argtypes = [ctypes.c_void_p]
+    user32.OpenClipboard.argtypes = [wintypes.HWND]
+    user32.SetClipboardData.argtypes = [wintypes.UINT, ctypes.c_void_p]
     ctypes.windll.dwmapi.DwmGetWindowAttribute.argtypes = [wintypes.HWND, wintypes.DWORD, ctypes.c_void_p, wintypes.DWORD]
     _EnumProc = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
 
@@ -113,6 +118,8 @@ def open_app(target: str) -> bool:
     try:
         if target.startswith("ms-") or target.endswith(":"):
             os.startfile(target)
+        elif target.startswith("shell:"):
+            subprocess.Popen(["explorer.exe", target.removeprefix("shell:") if ":\\" in target else target])
         elif target.endswith(".exe") and "\\" not in target and target in BUILT_IN.values():
             subprocess.Popen(target)
         else:
@@ -363,11 +370,54 @@ def keys(*names: str) -> str | None:
     return window["title"]
 
 
+def _clipboard(text: str | None = None) -> str | None:
+    """Read the text on the clipboard, or put text there. None when it is in use or holds something else, such as a picture."""
+    for _ in range(10):
+        if user32.OpenClipboard(None):
+            break
+        time.sleep(0.03)
+    else:
+        return None
+    try:
+        if text is None:
+            if not user32.CountClipboardFormats():
+                return ""
+            if not (memory := user32.GetClipboardData(13)):  # Unicode text
+                return None
+            held = ctypes.wstring_at(kernel32.GlobalLock(memory))
+            kernel32.GlobalUnlock(memory)
+            return held
+        user32.EmptyClipboard()
+        # The second entry keeps this out of the clipboard history.
+        for kind, raw in ((13, text.encode("utf-16-le") + b"\0\0"), (user32.RegisterClipboardFormatW("ExcludeClipboardContentFromMonitorProcessing"), b"\0")):
+            memory = kernel32.GlobalAlloc(2, len(raw))
+            ctypes.memmove(kernel32.GlobalLock(memory), raw, len(raw))
+            kernel32.GlobalUnlock(memory)
+            user32.SetClipboardData(kind, memory)
+        return text
+    finally:
+        user32.CloseClipboard()
+
+
+def _paste(text: str) -> bool:
+    """Put text in the front window at once, and give the clipboard its old text back."""
+    before = _clipboard()
+    if before is None or _clipboard(text.replace("\n", "\r\n")) is None:
+        return False
+    press("ctrl", "v")
+    time.sleep(0.35)
+    _clipboard(before)
+    return True
+
+
 def write(text: str, only=None) -> str | None:
     """Type text in the front window, in any language. Returns the window's title. `only` is the one window that may get it."""
     window = front_window()
     if not window or only and window["handle"] != only or not _bring_forward(window["handle"]):
         return None
+    # Notepad loses letters that arrive quickly, so paste. The calculator only takes keys.
+    if window["title"] != "Calculator" and _paste(text):
+        return window["title"]
     raw = text.encode("utf-16-le")
     for at in range(0, len(raw), 2):
         if user32.GetForegroundWindow() != window["handle"]:
@@ -380,7 +430,7 @@ def write(text: str, only=None) -> str | None:
         for stroke, flags in zip(strokes, (4, 6), strict=True):  # a Unicode letter: down, then up
             stroke.type, stroke.data.key.scan, stroke.data.key.flags = 1, letter, flags
         user32.SendInput(2, strokes, ctypes.sizeof(_Input))
-        time.sleep(0.005)
+        time.sleep(0.015)
     return window["title"]
 
 
@@ -535,9 +585,11 @@ def lock() -> bool:
 
 
 def power(action: str) -> bool:
-    """Shut down or restart after a minute, or cancel that."""
+    """Shut down or restart after a minute, cancel that, or sleep at once."""
     if not WINDOWS:
         return False
+    if action == "sleep":
+        return subprocess.run(["rundll32.exe", "powrprof.dll,SetSuspendState", "0,1,0"], capture_output=True, creationflags=HIDDEN).returncode == 0
     options = {"shutdown": ["/s", "/t", "60"], "restart": ["/r", "/t", "60"], "cancel": ["/a"]}[action]
     return subprocess.run(["shutdown", *options], capture_output=True, timeout=10, creationflags=HIDDEN).returncode == 0
 
