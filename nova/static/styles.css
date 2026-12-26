@@ -15,7 +15,7 @@
   color-scheme: dark;
 }
 
-* { box-sizing: border-box; }
+* { box-sizing: border-box; scrollbar-width: thin; scrollbar-color: var(--line) transparent; }
 [hidden] { display: none !important; }
 html, body { height: 100%; margin: 0; }
 body { display: grid; grid-template-columns: 88px minmax(0, 1fr); background: var(--bg); color: var(--text); font: 16px/1.5 "Schibsted", "Nirmala UI", "Segoe UI", sans-serif; }
@@ -67,7 +67,8 @@ input[type="range"] { width: 100%; accent-color: var(--brand); }
 .page { max-width: 1180px; margin: 0 auto; padding: 32px 32px 110px; display: grid; gap: 22px; }
 .page > header { display: grid; gap: 6px; }
 .panel { background: var(--surface); border: 1px solid var(--line); border-radius: 18px; padding: 20px; display: grid; gap: 14px; align-content: start; min-width: 0; }
-.panel > header { display: flex; align-items: center; justify-content: space-between; gap: .75rem; }
+.panel > header { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: .75rem; }
+.panel > header > .row { flex-wrap: nowrap; }
 .empty { color: var(--muted); }
 
 /* Talk */

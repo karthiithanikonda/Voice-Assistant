@@ -76,8 +76,8 @@ def allowed(path: str | Path) -> Path:
     """Only folders that belong to the student may be read or changed."""
     full = Path(path).expanduser().resolve()
     roots = [home().resolve(), *(place.resolve() for name in KNOWN if (place := known(name)))]
-    inside = any(full == root or root in full.parents for root in roots)
-    if not inside or any(part.lower() in ("appdata", ".ssh", ".gnupg") for part in full.parts):
+    inside = [full.relative_to(root).parts for root in roots if full == root or root in full.parents]
+    if not inside or any(part.lower() in ("appdata", ".ssh", ".gnupg") for parts in inside for part in parts):
         raise FileProblem("I can only work with folders in your own user folder.")
     return full
 
