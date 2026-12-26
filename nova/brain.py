@@ -17,6 +17,8 @@ from urllib.parse import quote, urlencode
 from . import ai, clock, files, knowledge, maths, web, windows
 from .daily import RULES as DAILY_RULES
 from .daily import Daily
+from .programs import CODE, Programs
+from .programs import RULES as PROGRAM_RULES
 from .store import Store, now
 from .text import Reply, digits, plain, strip_wake, tidy
 
@@ -82,7 +84,7 @@ NO_WINDOW = "Click the window you want first. Then tell me from the circle at th
 GONE = "I could not do that. It only works on Windows."
 
 
-class Brain(Daily):
+class Brain(Daily, Programs):
     def __init__(self, store: Store, notify: Callable[[dict], None] = lambda event: None):
         self.store = store
         self.notify = notify  # tells the page and the bar about changes
@@ -95,7 +97,7 @@ class Brain(Daily):
         self._music = False  # whether something was playing while the last command was said
         self._writing: dict | None = None  # the window that gets what is said, and the length of what was written last
         self._opened = (0.0, "", set())  # when an app or website was opened, its name, and the windows there were before
-        self._rules = [(re.compile(pattern, re.I), getattr(self, name)) for pattern, name in DAILY_RULES + RULES]
+        self._rules = [(re.compile(pattern, re.I), getattr(self, name)) for pattern, name in PROGRAM_RULES + DAILY_RULES + RULES]
 
     # Entry point
 
@@ -164,7 +166,7 @@ class Brain(Daily):
             r"close (?:it|this|that|notepad|word|the (?:file|window|app|document))|press \w+|make (?:it |this |the text )?(?:bold|italic|underlined?)"
         )
         for called, _, text in heard:
-            if re.fullmatch(control, text, re.I) or called and self.knows(text):
+            if re.fullmatch(control, text, re.I) or re.fullmatch(CODE, text, re.I) and re.search(r"\b(?:program|code|script|page|website)\b", text, re.I) or called and self.knows(text):
                 return text
             if match := re.fullmatch(r"(open|close|switch to|play) (.{2,40})", text, re.I):
                 target = re.sub(r"^(?:the|my) ", "", match[2], flags=re.I)
@@ -232,7 +234,10 @@ class Brain(Daily):
         """'open YouTube and play a song' is two commands, but a reminder or note is one."""
         if not re.match(VERBS + r"\b", text, re.I) or re.match(r"(?:remind|add|take a note|note|set a reminder)\b", text, re.I):
             return [text]
-        if re.match(WRITES + r"\b", text, re.I):
+        if last := re.search(r"\s*(?:,|\band then\b|\bthen\b|\band\b)\s+(?=(?:write|create|make|generate|build)\b)", text, re.I):
+            if re.fullmatch(CODE, text[last.end() :], re.I) and not re.fullmatch(CODE, text[: last.start()], re.I):
+                return [text[: last.start()], text[last.end() :]]  # what a program must do can contain "and open"
+        if re.match(WRITES + r"\b", text, re.I) or re.fullmatch(CODE, text, re.I):
             return [text]
         text = self._without_false_start(text)
         if last := re.search(rf"\s*(?:,|\band then\b|\bthen\b|\band\b)\s+(?={WRITES}\b)", text, re.I):
@@ -583,9 +588,9 @@ class Brain(Daily):
             return Reply(f"I could not find {name} open.", ok=False)
         if windows.close_folder(name):
             return Reply(f"Closed {name}.", kind="close")
-        if count := windows.close_app(name):
+        if windows.close_app(name):
             self._shown.clear()
-            return Reply(f"Closed {name}." if count == 1 else f"Closed {count} {name} windows.", kind="close")
+            return Reply(f"Closed {name}.", kind="close")
         app = windows.find_app(name)
         if app and windows.close_window(self._shown.pop(app[0], None)):
             return Reply(f"Closed {name}.", kind="close")

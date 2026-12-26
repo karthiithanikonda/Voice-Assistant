@@ -41,6 +41,7 @@ While a song or video plays, start with the name: "Nova, pause". The sound of th
 | Messages | write an email about leave · send a WhatsApp message saying I am late · translate good morning to Telugu |
 | News and the day | brief me · what is the news · news about cricket · how is my laptop |
 | Laptop | battery · take a screenshot · open the latest download · show desktop · lock the computer · shut down the computer |
+| Programs | write a Python program to add two numbers · create a web page for my college · change the code to multiply · run the program |
 | Every day | write a leave letter to the principal · book a train ticket · turn on Bluetooth · quiz me · tell me a story · speak slowly |
 | Questions | who is A P J Abdul Kalam · weather in Guntur · time in London · how many days until Republic Day |
 
@@ -63,9 +64,10 @@ Commands, maths and basic coding answers need no key. With a free key from [Goog
 ## Safety and privacy
 
 - Messages and emails are only written for you. You press Send yourself.
-- Arranging, shutting down and closing all websites ask for a yes first.
+- Arranging, running a program, shutting down and closing all websites ask for a yes first.
 - Files are never deleted or overwritten. An arrangement can be undone.
-- The server only answers this computer, and only its own page.
+- The assistant only controls the computer it runs on. Somebody who downloads this code controls their own computer, never yours. Nothing on your computer is reachable from outside.
+- The server only answers this computer, and only its own page. Other websites and other computers are refused.
 - Tasks, notes, settings and the conversation stay on this computer, in `%LOCALAPPDATA%\NovaAssistant`. The Gemini key is locked with your Windows account.
 - While the circle is on, what the microphone hears is sent to Google's speech service to become text. The sound is not saved. Questions go to Wikipedia, DuckDuckGo or Gemini, weather requests to Open-Meteo, and news requests to Google News.
 - The microphone is off until you click the circle, unless you choose **Listen from the start** in Settings.
@@ -82,6 +84,7 @@ nova/
   web.py               websites, YouTube, Wikipedia, weather
   windows.py           apps, windows, tabs, sound, power
   files.py             folders, search, arranging, undo
+  programs.py          writes programs with Gemini, saves and runs them
   daily.py             letters, bookings, settings, stories and a quiz
   knowledge.py         answers that work offline
   coding.py            runs Node.js without access to files

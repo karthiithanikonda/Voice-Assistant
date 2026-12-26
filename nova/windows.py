@@ -109,6 +109,9 @@ def find_app(spoken: str) -> tuple[str, str] | None:
     if whole_words:
         best = min(whole_words, key=len)
         return best, apps[best]
+    plain = {re.sub(r"[^a-z0-9]", "", app.encode("ascii", "ignore").decode()): app for app in apps}  # without ®, dots and brackets
+    if same := plain.get(re.sub(r"[^a-z0-9]", "", name)):
+        return same, apps[same]
     close = difflib.get_close_matches(name, apps, n=1, cutoff=0.82)
     if not close and WINDOWS and time.monotonic() - _scanned[0] > 120:
         _scanned[0] = time.monotonic()  # perhaps it was installed a moment ago, so look again for the next time
