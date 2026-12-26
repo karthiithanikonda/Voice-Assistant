@@ -79,7 +79,7 @@ def test_a_message_waits_for_a_yes(brain, chat, said, who, text):
 
 
 @pytest.mark.parametrize(
-    "said", ["send message hello how are you", "send message to him hello how are you", "type the message hello how are you", "type hello how are you", "send hello how are you", "reply hello how are you"]
+    "said", ["send message hello how are you", "send a whatsapp message saying hello how are you", "send message to him hello how are you", "type the message hello how are you", "type hello how are you", "send hello how are you", "reply hello how are you"]
 )
 def test_a_message_in_the_open_chat(brain, chat, said):
     chat["open"] = "Mahesh"
@@ -103,6 +103,13 @@ def test_the_message_can_come_next(brain, chat):
     assert brain.handle("send a message to mahesh").kind == "ask"
     assert brain.handle(brain.choose(["I will call you in the evening"])).kind == "confirm"
     assert chat["box"] == "I will call you in the evening"
+    brain.handle("no")
+    brain.handle("send a message to mahesh")
+    assert brain.handle("the project is ready today").kind == "confirm"  # typed
+    assert chat["box"] == "The project is ready today" and "project" not in str(brain.store.recent(20))
+    brain.handle("no")
+    brain.handle("send a message to mahesh")
+    assert brain.handle("no").kind != "confirm"
 
 
 def test_unknown_people_do_not_open_google(brain, did, chat):

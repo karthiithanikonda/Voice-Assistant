@@ -222,6 +222,8 @@ class Brain(Inside, Daily, Programs):
         to, self._message_to = self._message_to, None
         if to and time.monotonic() < to[0] + 60 and (words := re.fullmatch(r"write to them: (.+)", text, re.I)):
             return self._write_to(to[1], words[1])
+        if to and time.monotonic() < to[0] and not re.fullmatch(rf"{YES}|{NO}|cancel|stop|never ?mind", text, re.I) and not self.knows(text):
+            return self._write_to(to[1], text)  # the answer was typed
         parts = self._split(text)
         if len(parts) > 1:
             replies = []

@@ -467,7 +467,7 @@ RULES = [
     (r"send(?: an?| the)?(?: message| msg| text)? (?P<what>.+) to (?P<who>[\w' .]+?)(?: (?:on|in|from) whats ?app)?", "message_words_first"),
     (r"(?:tell|ask) (?P<rest>(?!me\b|us\b|about\b|the time\b|jokes?\b|a\b|google\b).+)", "message_in_chat"),
     (r"send(?: it| this| that| the message| message| it now| now)?(?: now)?", "send_it"),
-    (r"(?:send|reply|write|type)(?: (?:him|her|them))?(?: back)?(?: an?| the| this)?(?: (?:message|msg|text|reply))?(?: (?:as|that|saying))? (?P<what>.+)", "message_here"),
+    (r"(?:send|reply|write|type)(?: (?:him|her|them))?(?: back)?(?: an?| the| this)?(?: whats ?app(?= message| msg| text))?(?: (?:message|msg|text|reply))?(?: (?:as|that|saying))? (?P<what>.+)", "message_here"),
     # Places in File Explorer
     (rf"(?:open|go to|go in|show(?: me)?)(?: the| my)* (?P<what>{PLACE})(?: (?:folder|section|page|part|area|files))*(?: (?:in|on)(?: the)? (?:file |folder )?explorer)?(?: first| now| go| open)?", "go_place"),
     (rf"(?:open|go to|show)(?: the| my)? (?:file|files|folder) explorer(?:(?: and| in| to| with| then| go| open| inside|,)*(?: the| my)* (?P<what>{PLACE})(?: (?:folder|section|page|part|area))*)?(?: first| now| again| please| go| open)*", "go_place"),
