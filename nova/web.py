@@ -109,6 +109,22 @@ def site_in(title: str) -> str | None:
     return next((site for site in sorted(SEARCH, key=lambda site: (site == "google", -len(site))) if site.replace(" ", "") in words), None)
 
 
+def site_at(address: str) -> str | None:
+    """The website of an address, as a browser shows it: 'flipkart.com/search?q=shoes'."""
+    url = urlparse(address if "://" in address else "https://" + address)
+    host, best = url.netloc.lower().removeprefix("www.").removeprefix("m."), None
+    for site in SEARCH:
+        real = urlparse(SITES.get(site, SEARCH[site]))
+        name = real.netloc.removeprefix("www.").removeprefix("in.")
+        if host == name or host.endswith("." + name) and site != "google":
+            path = real.path.rstrip("/")
+            if not path:
+                best = site if host == name else best or site
+            elif url.path.startswith(path) and site in SITES:
+                return site
+    return best
+
+
 def search_url(site: str, query: str) -> str:
     return SEARCH[site].format(quote(query) if site in ("spotify", "myntra", "gmail") else quote_plus(query))
 

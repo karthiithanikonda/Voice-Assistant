@@ -2,7 +2,7 @@
 
 import pytest
 
-from nova import chats, names, screen, windows
+from nova import chats, names, screen, web, windows
 
 PEOPLE = ["Shiva Kumar (IT) 3rd year", "Siva Reddy", "Mahesh", "Lakshmi", "College Friends", "Ravi Teja", "Asha (You)"]
 
@@ -180,3 +180,11 @@ def test_after_a_search_play_means_the_same_thing(brain, did, monkeypatch):
     brain.handle("search doraemon")
     brain.handle("play the new episode in English or Telugu any language")
     assert brain._played[0].lower().startswith("doraemon new episode")
+
+
+@pytest.mark.parametrize(
+    ("address", "site"),
+    [("flipkart.com", "flipkart"), ("google.com/search?q=flipkart", "google"), ("https://www.google.com/maps/@17", "google maps"), ("music.youtube.com", "youtube music"), ("en.wikipedia.org/wiki/ISRO", "wikipedia"), ("w3schools.com/python", None)],
+)
+def test_the_address_says_which_website_it_is(address, site):
+    assert web.site_at(address) == site

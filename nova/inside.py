@@ -367,7 +367,7 @@ class Inside:
         return None
 
     def _in_page(self, window: dict, what: str, searching: bool) -> Reply | None:
-        site = web.site_in(window["title"])
+        site = self._site_here()
         if searching:
             if site:
                 return None  # the search rule knows how to search this website

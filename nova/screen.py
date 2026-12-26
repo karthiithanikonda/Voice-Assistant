@@ -12,8 +12,8 @@ from . import names, windows
 
 log = logging.getLogger(__name__)
 
-BUTTON, CHECK, COMBO, EDIT, LINK, ITEM, MENU_ITEM, TAB, TREE_ITEM, TEXT, DATA_ITEM = (
-    50000, 50002, 50003, 50004, 50005, 50007, 50011, 50019, 50024, 50020, 50029,
+BUTTON, CHECK, COMBO, EDIT, LINK, ITEM, MENU_ITEM, TAB, TREE_ITEM, TEXT, GRID, DATA_ITEM = (
+    50000, 50002, 50003, 50004, 50005, 50007, 50011, 50019, 50024, 50020, 50028, 50029,
 )  # fmt: skip
 _NAME, _KIND, _INVOKE, _VALUE, _SELECT = 30005, 30003, 10000, 10002, 10010
 _here = threading.local()
@@ -106,6 +106,16 @@ def control(handle, name: str, *kinds: int, seconds: float = 0) -> Control | Non
         if time.monotonic() >= stop:
             return None
         time.sleep(0.2)
+
+
+def page_address(handle) -> str:
+    """What the address bar of a browser says."""
+    bar = control(handle, r"^address and search bar|search or enter (?:web )?address|^address (?:bar|field)", EDIT, COMBO)
+    try:
+        return bar.text.strip() if bar else ""
+    except Exception as error:
+        log.info("No address: %s", type(error).__name__)
+        return ""
 
 
 def named(handle, said: str, *kinds: int, least: float = 0.9) -> Control | None:

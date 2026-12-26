@@ -98,7 +98,7 @@ def _search(page: int, text: str, wanted: str = "") -> list[Chat]:
     before = [chat.name for chat in _rows(page)]
     if box.text != text:
         box.put(text)
-    last, still, stop = before, 0, time.monotonic() + 2.4
+    last, still, stop = before, 0, time.monotonic() + 3
     while True:
         time.sleep(0.15)
         found = _rows(page)
@@ -106,7 +106,9 @@ def _search(page: int, text: str, wanted: str = "") -> list[Chat]:
         if wanted and any(same(name, wanted) for name in shown):
             return found
         still = still + 1 if shown == last else 0
-        # The old list stays for a moment, so an unchanged list needs more patience than a new one.
+        # The list of all chats stays until the results are ready, and so do the results of the search before.
+        if not screen.control(page, r"^search results", screen.GRID) and time.monotonic() < stop:
+            continue
         if time.monotonic() > stop or not wanted and still >= (6 if shown == before else 2):
             return found
         last = shown

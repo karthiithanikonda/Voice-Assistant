@@ -14,7 +14,7 @@ from datetime import datetime, timedelta
 from pathlib import Path
 from urllib.parse import urlencode
 
-from . import ai, clock, files, knowledge, maths, web, windows
+from . import ai, clock, files, knowledge, maths, screen, web, windows
 from .daily import RULES as DAILY_RULES
 from .daily import Daily
 from .inside import MESSAGE, ONLY_IN_CHAT, Inside
@@ -652,7 +652,15 @@ class Brain(Inside, Daily, Programs):
     def _site_here(self) -> str | None:
         """The website the student is on, so that 'search for shoes' after 'open Amazon' searches there."""
         if title := windows.front_page():
-            return web.site_in(title)
+            window = windows.front_window()
+            address = screen.page_address(window["handle"]) if window else ""
+            # Right after opening a website, the old address can still be there.
+            if address and (site := web.site_at(address)):
+                return site
+            when, name = self._last
+            if not web.site_in(title) and time.monotonic() - when < 15 and web.site_name(name) in web.SEARCH:
+                return web.site_name(name)
+            return None if address and "." in address else web.site_in(title)
         when, name = self._last
         site = web.site_name(name) if name and time.monotonic() - when < 600 else None
         return site if site in web.SEARCH else None
