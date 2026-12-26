@@ -39,7 +39,7 @@ def did(monkeypatch):
     monkeypatch.setattr(windows, "keys", record("keys", "Notes"))
     monkeypatch.setattr(windows, "write", record("write", "Notes"))
     monkeypatch.setattr(windows, "open_whatsapp", lambda address: False)
-    monkeypatch.setattr(windows, "wait_for_new_window", lambda before: None)
+    monkeypatch.setattr(windows, "wait_for_app", lambda name: True)
     monkeypatch.setattr(windows, "power", record("power"))
     monkeypatch.setattr(windows, "close_tab", record("close_tab"))
     monkeypatch.setattr(windows, "close_app", lambda name: (actions.append(("close_app", name)), int(name == "notepad"))[1])

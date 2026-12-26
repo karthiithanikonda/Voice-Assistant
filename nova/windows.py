@@ -313,12 +313,14 @@ class _Input(ctypes.Structure):
 
 
 def front_window() -> dict | None:
-    """The window the student works in: the front one, or the next one when our own page or bar is in front."""
+    """The window the student works in. There is none while our own page is in front, so that nothing is typed in a window nobody looks at."""
+    front = foreground()
+    if front and PAGE_TITLE in _title(front):
+        return None
     seen = [
         window for window in windows()
-        if PAGE_TITLE not in window["title"] and not user32.IsIconic(window["handle"]) and window["program"] not in ("textinputhost.exe", "shellexperiencehost.exe")
+        if not user32.IsIconic(window["handle"]) and window["program"] not in ("textinputhost.exe", "shellexperiencehost.exe")
     ]  # fmt: skip
-    front = foreground()
     return next((window for window in seen if window["handle"] == front), seen[0] if seen else None)
 
 
@@ -353,12 +355,16 @@ def write(text: str) -> str | None:
     return window["title"]
 
 
-def wait_for_new_window(before, seconds: float = 6) -> None:
-    """Give an app that was just opened time to come to the front."""
+def wait_for_app(name: str, seconds: float = 10) -> bool:
+    """Wait until an app that was just opened is in front and ready for the keyboard."""
     stop = time.monotonic() + seconds
-    while WINDOWS and time.monotonic() < stop and foreground() in (before, None, 0):
-        time.sleep(0.1)
-    time.sleep(0.7)
+    while WINDOWS and time.monotonic() < stop:
+        window = next((window for window in windows() if window["handle"] == foreground()), None)
+        if window and (matches_app(window, name.lower()) or _clean(name) in _clean(window["title"])):
+            time.sleep(0.8)
+            return True
+        time.sleep(0.15)
+    return False
 
 
 def resize_window(bigger: bool) -> str | None:

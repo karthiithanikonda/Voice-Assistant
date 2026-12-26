@@ -57,6 +57,7 @@ SHORTCUTS = [
     (r"zoom out(?: more)?", ("ctrl", "minus"), "Zooming out."),
     (r"(?:make (?:it |this )?)?full ?screen|(?:exit|leave) full ?screen", ("f11",), "Okay."),
 ]
+NO_WINDOW = "Click the window you want first. Then tell me from the circle at the top of the screen."
 GONE = "I could not do that. It only works on Windows."
 
 
@@ -66,7 +67,7 @@ class Brain:
         self.notify = notify  # tells the page and the bar about changes
         self._pending: tuple[float, str, Callable[[], Reply]] | None = None
         self._lock = threading.Lock()
-        self._opened: tuple[float, object] = (0, None)  # when an app or page was opened, and the window that was in front
+        self._opened = (0.0, "")  # when an app or website was opened, and its name
         self._rules = [(re.compile(pattern, re.I), getattr(self, name)) for pattern, name in RULES]
 
     # Entry point
@@ -379,13 +380,13 @@ class Brain:
     def _visit(self, url: str, name: str) -> Reply:
         shown = name if "." in name else name.title() if name.islower() and len(name) > 3 else name
         shown = {"youtube": "YouTube", "github": "GitHub", "linkedin": "LinkedIn", "whatsapp": "WhatsApp", "chatgpt": "ChatGPT", "imdb": "IMDb"}.get(name.lower(), shown)
-        self._opened = (time.monotonic(), windows.foreground())
+        self._opened = (time.monotonic(), shown)
         opened = web.open_url(url)
         return Reply(f"Opening {shown}." if opened else f"I could not open {shown}.", kind="open", data={"url": url}, ok=opened)
 
     def _launch(self, app: tuple[str, str]) -> Reply:
         name = app[0].title() if app[0].islower() else app[0]
-        self._opened = (time.monotonic(), windows.foreground())
+        self._opened = (time.monotonic(), app[0])
         opened = windows.open_app(app[1])
         return Reply(f"Opening {name}." if opened else GONE, kind="open", ok=opened)
 
@@ -641,25 +642,27 @@ class Brain:
 
     # Working in the window in front
 
-    def _settle(self) -> None:
-        """After 'open Notepad and type hello', wait until Notepad is there."""
-        when, before = self._opened
-        if time.monotonic() - when < 5:
-            windows.wait_for_new_window(before)
-        self._opened = (0, None)
+    def _ready(self) -> Reply | None:
+        """After 'open Notepad and type hello', wait until Notepad is in front. Returns a reply when it did not come."""
+        (when, name), self._opened = self._opened, (0.0, "")
+        if time.monotonic() - when < 5 and not windows.wait_for_app(name):
+            return Reply(f"{name.capitalize()} did not come to the front in time, so I typed nothing.", ok=False)
+        return None
 
     def type_text(self, match) -> Reply:
-        self._settle()
+        if problem := self._ready():
+            return problem
         done = windows.write(match["what"])
-        return Reply("Typed." if done else "I could not find a window to type in.", kind="typed", ok=bool(done))
+        return Reply("Typed." if done else NO_WINDOW, kind="typed", ok=bool(done))
 
     def shortcut(self, match) -> Reply | None:
         text = match[0].lower()
         for pattern, names, said in SHORTCUTS:
             if re.fullmatch(pattern, text):
-                self._settle()
+                if problem := self._ready():
+                    return problem
                 done = windows.keys(*names)
-                return Reply(said if done else "I could not find a window for that.", ok=bool(done))
+                return Reply(said if done else NO_WINDOW, ok=bool(done))
         return None
 
     def resize(self, match) -> Reply:
