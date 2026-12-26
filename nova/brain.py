@@ -104,6 +104,7 @@ class Brain(Inside, Daily, Programs):
         self._was: tuple[float, dict] | None = None  # the window that was in front last
         self._options: tuple[float, list[str], Callable[[str], Reply]] | None = None  # names to choose from, and what to do with the one that is chosen
         self._chat: tuple[float, str] | None = None  # the person whose chat was opened last
+        self._people: dict[str, str] = {}  # which contact a spoken name meant, until Nova is closed
         self._message_to: tuple[float, str] | None = None  # who gets the next sentence, after "what shall I write?"
         self._rules = [(re.compile(pattern, re.I), getattr(self, name)) for pattern, name in PROGRAM_RULES + INSIDE_RULES + DAILY_RULES + RULES]
 

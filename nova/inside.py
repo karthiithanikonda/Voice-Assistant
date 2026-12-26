@@ -122,10 +122,15 @@ class Inside:
         if re.fullmatch(HIM, said, re.I):
             name = chats.current()
             return then(name) if name else Reply("Open the person's chat first. Say: open, and then the name.", ok=False)
-        found = chats.look(said)
-        return self._which(said, found, then)
+        if name := self._people.get(names.simple(said)):
+            return then(name)  # it was asked before, so there is no need to look again
+        return self._which(said, chats.look(said), then)
 
-    def _which(self, said: str, found: list, then) -> Reply:
+    def _which(self, said: str, found: list, after) -> Reply:
+        def then(name: str) -> Reply:
+            self._people[names.simple(said)] = name
+            return after(name)
+
         ranked, clear = names.best(said, found, lambda chat: chat.name)
         if not ranked:
             near, _ = names.best(said, found, lambda chat: chat.name, least=0.6)
@@ -162,7 +167,7 @@ class Inside:
                 return Reply(f"Sent to {_spoken(name)}.", kind="sent", data={"private": True})
             return Reply("I could not send it. The message is still in the box, so you can press send.", ok=False)
 
-        reply = self.ask_first(f"To {_spoken(name)}: {text}. Shall I send it?", send, f"To **{name}**:\n\n> {text}\n\nShall I send it?", private=True)
+        reply = self.ask_first(f"To {_spoken(name)}: {text.rstrip('.')}{'' if text[-1:] in '?!' else '.'} Shall I send it?", send, f"To **{name}**:\n\n> {text}\n\nShall I send it?", private=True)
         return reply
 
     def message(self, match) -> Reply | None:
@@ -271,17 +276,16 @@ class Inside:
         files.show(path, on_screen=True)
         return Reply(f"Opening {path.name}.", kind="open")
 
-    def _on_computer(self, what: str, asked: str = "") -> Reply:
+    def _on_computer(self, what: str, asked: str = "", found: list | None = None) -> Reply:
         """Look in the open folder first, and then in all folders of the student."""
-        opened = windows.explorer_folder()
-        found = files.inside(Path(opened), what) if opened and Path(opened).is_dir() else []
-        if not found:
-            paths = [*files.find(what, folders=True, count=4), *files.find(what, folders=False, count=4)]
-            found = sorted(((files.fits(what, path), path) for path in paths), key=lambda item: -item[0])
+        if found is None:
+            opened = windows.explorer_folder()
+            found = files.inside(Path(opened), what) if opened and Path(opened).is_dir() else []
+        found = found or files.anywhere(what)
         if not found:
             return Reply(f"I could not find {asked or what} in your folders. To look on the internet, say: search Google for {asked or what}.", kind="unknown", ok=False)
         top = [path for score, path in found if found[0][0] - score < 0.04]
-        if len(top) == 1 or found[0][0] == 1 and found[1][0] < 1:
+        if len(top) == 1 or found[0][0] == 1 > found[1][0]:
             return self._show_path(found[0][1])
         labels = {}
         for path in top[:4]:
@@ -317,6 +321,12 @@ class Inside:
         if not self._general(text):
             return None
         kind, window = self._front()
+        if kind != "folder" and _topic(what) and not self._known(what) and not self._known(_topic(what)):
+            # "Open the marks file" and "find my resume" are about this computer, wherever the student is.
+            if re.search(r"\b(?:file|document|pdf)$", what, re.I):
+                return self._on_computer(_topic(what), what)
+            if re.match(r"\w+(?: \w+)? my ", text, re.I) and (reply := self._on_computer(_topic(what), what)).kind != "unknown":
+                return reply
         if kind == "whatsapp":
             if self._known(what) or re.search(r"\b(?:website|site|folder|app|file|document|pdf)\b", what, re.I):
                 return None
@@ -338,7 +348,7 @@ class Inside:
         if not searching and self._known(what) and not (found and found[0][0] >= 0.97):
             return None
         if found or searching or not (windows.find_app(what) or web.site_name(what) or re.search(r"\b(?:website|site|app)$", what, re.I)):
-            reply = self._on_computer(name, what)
+            reply = self._on_computer(name, what, found)
             return None if reply.kind == "unknown" and len(what.split()) > 2 else reply
         return None
 

@@ -143,15 +143,29 @@ def fits(name: str, path: Path) -> float:
     return max(_score(name, path.stem), _score(name, path.name))
 
 
-def inside(folder: Path, name: str, seconds: float = 2) -> list[tuple[float, Path]]:
+def inside(folder: Path, name: str) -> list[tuple[float, Path]]:
     """What fits a spoken name in an open folder, best first. Deeper folders only count when the folder itself has nothing."""
-    direct, deeper = [], []
-    for entry in _walk([folder], seconds=seconds, depth=4):
-        path = Path(entry.path)
-        score = fits(name, path)
-        if score >= 0.72:
-            (direct if path.parent == folder else deeper).append((score, path))
-    return sorted(direct or deeper, key=lambda item: (-item[0], len(str(item[1]))))[:8]
+    for depth, seconds in ((1, 1), (4, 1.5)):
+        found = [(score, Path(entry.path)) for entry in _walk([folder], seconds=seconds, depth=depth) if (score := fits(name, Path(entry.path))) >= 0.72]
+        if found:
+            return _ranked(found)
+    return []
+
+
+def anywhere(name: str) -> list[tuple[float, Path]]:
+    """Files and folders of the student that fit a spoken name, best first."""
+    roots = [place for key in ("desktop", "documents", "downloads", "pictures", "videos", "music") if (place := known(key))]
+    found = []
+    for entry in _walk([*roots, home()], seconds=3.5):
+        if (score := fits(name, Path(entry.path))) >= 0.72:
+            found.append((score, Path(entry.path)))
+            if score == 1:
+                break
+    return _ranked(found)
+
+
+def _ranked(found: list[tuple[float, Path]]) -> list[tuple[float, Path]]:
+    return sorted(dict.fromkeys(found), key=lambda item: (-item[0], len(str(item[1]))))[:8]
 
 
 def plan_topic(folder: Path, topic: str, target: str = "") -> dict:

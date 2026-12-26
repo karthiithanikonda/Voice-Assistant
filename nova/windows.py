@@ -585,15 +585,23 @@ def explorer_folder() -> str | None:
 
 def explorer_go(path: str) -> bool:
     """Show another folder in the File Explorer window that is in front."""
-    item = _explorer()
-    if not item:
-        return False
-    try:
-        item.Navigate(path)
-        return True
-    except Exception:
-        log.exception("File Explorer did not go to the folder")
-        return False
+    result = []
+
+    def go() -> None:
+        item = _explorer()
+        result.append(bool(item))
+        if item:
+            try:
+                item.Navigate(path)
+            except Exception:
+                log.exception("File Explorer did not go to the folder")
+                result[0] = False
+
+    # The Gallery loads all photos before File Explorer answers, so do not wait for the end.
+    worker = threading.Thread(target=go, daemon=True)
+    worker.start()
+    worker.join(2)
+    return bool(result and result[0])
 
 
 def open_place(place: str) -> bool:

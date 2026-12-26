@@ -119,7 +119,9 @@ def look(said: str) -> list[Chat]:
         return []
     _close_forward(page)
     found = {}
-    for text in names.beginnings(said):
+    for at, text in enumerate(names.beginnings(said)):
+        if at == 2 and names.best(said, list(found))[0]:
+            break  # the third spelling is a rare one
         for chat in _search(page, text):
             found.setdefault(chat.name, chat)
     _clear(page)
