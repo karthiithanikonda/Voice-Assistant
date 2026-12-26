@@ -57,6 +57,8 @@ class Inside:
         since = time.monotonic() - when
         if not name or since > 5 or window and window["handle"] not in before:
             return False
+        if window and window["program"] not in windows.BROWSERS and names.score(name, window["title"]) >= 0.95:
+            return False  # it was open already
         # A website opens as a tab in a window that was there before.
         return not (window and window["program"] in windows.BROWSERS and since > 2.5)
 
@@ -399,8 +401,13 @@ class Inside:
 
     def _search_box(self, window: dict, what: str) -> Reply | None:
         """Use the search box that the app or page has."""
-        boxes = [box for box in screen.controls(window["handle"], screen.EDIT, screen.COMBO) if box.shown and re.search(r"search|find a setting|type here", f"{box.name} {box.id}", re.I)]
-        boxes = [box for box in boxes if not re.search(r"address|omnibox|google or type", box.name, re.I)]
+        fresh, boxes = time.monotonic() - self._opened[0] < 15, []
+        for _ in range(10 if fresh else 1):  # an app that was just opened shows its search box a little later
+            boxes = [box for box in screen.controls(window["handle"], screen.EDIT, screen.COMBO) if box.shown and re.search(r"search|find a setting|type here", f"{box.name} {box.id}", re.I)]
+            boxes = [box for box in boxes if not re.search(r"address|omnibox|google or type", box.name, re.I)]
+            if boxes or not windows.WINDOWS:
+                break
+            time.sleep(0.3)
         if not boxes or not screen.fill(boxes[0], what, window["handle"], enter=True):
             return None
         return Reply(f"Searching here for {what}.", kind="open")

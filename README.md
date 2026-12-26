@@ -68,7 +68,8 @@ Commands, maths and basic coding answers need no key. With a free key from [Goog
 
 ## Safety and privacy
 
-- Messages and emails are only written for you. You press Send yourself.
+- A WhatsApp message is sent only after your yes. Emails are only written for you, and you press Send yourself.
+- Before it presses a button such as Pay, Delete, Post or Order, it asks.
 - Arranging, running a program, shutting down and closing all websites ask for a yes first.
 - Files are never deleted or overwritten. An arrangement can be undone.
 - The assistant only controls the computer it runs on. Somebody who downloads this code controls their own computer, never yours. Nothing on your computer is reachable from outside.

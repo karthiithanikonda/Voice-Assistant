@@ -43,7 +43,7 @@ def chat(monkeypatch, did):
 
 @pytest.mark.parametrize(
     ("said", "real"),
-    [("shive kumar", "Shiva Kumar"), ("sivakumar", "Shiva Kumar (IT)"), ("laxmi", "Lakshmi"), ("dipti", "Deepthi"), ("raviteja", "Ravi Teja"), ("barathi", "Bharathi"), ("data base notes", "Database_Notes")],
+    [("shive kumar", "Shiva Kumar"), ("sivakumar", "Shiva Kumar (IT)"), ("laxmi", "Lakshmi"), ("dipti", "Deepthi"), ("raviteja", "Ravi Teja"), ("bavani", "Bhavani"), ("data base notes", "Database_Notes")],
 )
 def test_names_that_sound_alike(said, real):
     assert names.score(said, real) >= 0.85
