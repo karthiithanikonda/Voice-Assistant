@@ -1,2 +1,90 @@
-# Voice-Assistant
-Python Voice Assistant with voice-based conversation and female speech output. Performs calculations, time/date queries, interest, profit/loss, and Wikipedia searches. Opens websites, YouTube, Google, and Windows applications using voice commands.
+# Voice Assistant
+
+A voice assistant for students, for Windows laptops. Talk to it in the browser, or in a small bar that stays at the top of the screen when the page is closed. It opens and closes websites and apps, plays songs and movies, arranges folders, solves mathematics with the working, runs and checks code, and keeps reminders.
+
+## Start
+
+1. Install [Python 3.12](https://www.python.org/downloads/) and tick **Add python.exe to PATH**.
+2. Double-click `start.bat`. The first start installs everything and takes a few minutes.
+3. The page opens at <http://127.0.0.1:8020>. Use Chrome or Edge, click the circle and allow the microphone.
+
+Close the page whenever you like: the bar takes over. To stop everything, say "goodbye" or right-click the bar and choose **Quit**.
+
+## What you can say
+
+| To do | Say |
+|---|---|
+| Websites | open YouTube · open bbc dot com · search Amazon for shoes · google how to make tea |
+| Close | close YouTube · close this tab · close Notepad · close all websites |
+| Apps | open Notepad and calculator · open VS Code · open WhatsApp |
+| Songs | play Naatu Naatu · next song · pause · volume up · set volume to 40 |
+| Movies | play movie Interstellar · watch Leo movie on Netflix · play the trailer of RRR · suggest a comedy movie |
+| Folders | open downloads · arrange downloads by type · undo · create a folder called Maths in documents · find file notes |
+| Maths | solve x squared minus 5x plus 6 equals 0 · derivative of sin x · plot x cubed · EMI on 500000 at 9 percent for 5 years |
+| Coding | what is flexbox · explain closures · difference between let and const |
+| Planning | remind me to study at 6 pm · set a timer for 10 minutes · add buy a notebook to my tasks · take a note |
+| Laptop | battery · take a screenshot · show desktop · lock the computer · shut down the computer |
+| Questions | who is A P J Abdul Kalam · weather in Guntur · time in London · how many days until Republic Day |
+
+Two commands can be joined: "open downloads and then play Despacito". Press **Ctrl+Alt+V** in any program to speak to the bar.
+
+## Pages
+
+- **Talk**: the voice ring and the conversation
+- **Movies**: films on the computer, where to watch others, and ideas
+- **Folders**: look through folders and arrange them, with a plan first and an undo
+- **Maths**: sums, equations, calculus, statistics, matrices, interest, units and graphs
+- **Code**: write HTML, CSS, JavaScript and Node.js, run it and see mistakes by line
+- **Planner**: tasks, reminders and notes
+- **Settings**: names, voice, language, bar, colours and the Gemini key
+
+## Better answers with Gemini (optional)
+
+Commands, maths and basic coding answers need no key. With a free key from [Google AI Studio](https://aistudio.google.com/apikey), pasted in **Settings**, the assistant can answer most questions, understand Telugu and Hindi commands, and explain your code. When one Gemini model is busy it tries another.
+
+## Safety and privacy
+
+- Arranging, shutting down and closing all websites ask for a yes first.
+- Files are never deleted or overwritten. An arrangement can be undone.
+- The server only answers this computer, and only its own page.
+- Tasks, notes, settings and the conversation stay on this computer, in `%LOCALAPPDATA%\NovaAssistant`. The Gemini key is locked with your Windows account.
+- Speech is turned into text by the browser's speech service on the page, and by Google in the bar. Questions go to Wikipedia, DuckDuckGo or Gemini, and weather requests to Open-Meteo.
+- Hands-free listening is off until you turn it on.
+
+## How it works
+
+```
+voice_assistant.py     starts the server and the bar
+text_mode_test.py      try commands by typing
+nova/
+  brain.py             turns a sentence into an action
+  maths.py             mathematics with SymPy
+  web.py               websites, YouTube, Wikipedia, weather
+  windows.py           apps, windows, tabs, sound, power
+  files.py             folders, search, arranging, undo
+  knowledge.py         answers that work offline
+  coding.py            runs Node.js without access to files
+  clock.py             times and dates in plain English
+  ai.py                Gemini
+  voice.py  bar.py     microphone, speech and the bar
+  store.py             SQLite database
+  server.py            FastAPI server
+  static/              the pages: HTML, CSS and JavaScript
+tests/                 automatic tests
+```
+
+Built with Python, FastAPI, SQLite, SymPy, Tkinter, HTML, CSS and JavaScript.
+
+## Test
+
+```
+.venv\Scripts\python -m pip install -r requirements-dev.txt
+.venv\Scripts\python -m pytest
+```
+
+## Limits
+
+- Opening and closing things works on Windows only.
+- A tab is found by its title, so the assistant may switch through your tabs for a moment before it closes one.
+- For a film that is not on your computer it opens the services that have it. You need your own account there.
+- Many screens and laptops, but not all, let a program change their brightness.

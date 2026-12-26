@@ -1,0 +1,83 @@
+// Starts the page: the live connection, the page menu and the microphone everywhere.
+import { api, attempt, el, socketAddress, state, toast } from './core.js';
+import { voice } from './voice.js';
+import { dial } from './dial.js';
+import { command, talk } from './talk.js';
+import { movies } from './movies.js';
+import { folders } from './folders.js';
+import { maths } from './maths.js';
+import { code } from './code.js';
+import { planner } from './planner.js';
+import { settings } from './settings.js';
+
+const PAGES = { '': talk, movies, folders, maths, code, planner, settings };
+const view = document.querySelector('#view'), miniMic = document.querySelector('#mini-mic');
+let leave = null, page = null;
+
+function show() {
+  const name = location.hash.replace(/^#\/?/, '').split('/')[0];
+  leave?.();
+  page = name in PAGES ? name : '';
+  document.querySelectorAll('.rail [data-page]').forEach(link => link.dataset.page === page ? link.setAttribute('aria-current', 'page') : link.removeAttribute('aria-current'));
+  miniMic.hidden = page === '';
+  view.replaceChildren();
+  view.scrollTop = 0;
+  leave = PAGES[page](view) || null;
+}
+
+function applySettings(saved) {
+  state.settings = saved;
+  document.documentElement.dataset.theme = saved.theme;
+  localStorage.setItem('nova-theme', saved.theme);
+  if (saved.hands_free) voice.waitForName();
+  else if (voice.state === 'idle') voice.release();
+}
+
+function connect() {
+  const socket = new WebSocket(socketAddress());
+  const tell = () => socket.readyState === 1 && socket.send(JSON.stringify({ visible: document.visibilityState === 'visible' }));
+  socket.onopen = tell;
+  document.addEventListener('visibilitychange', tell);
+  socket.onmessage = async message => {
+    const event = JSON.parse(message.data);
+    if (event.type === 'listen') voice.listen();
+    if (event.type === 'settings') applySettings(await api('settings'));
+    if (event.type === 'reminder') {
+      toast(event.text);
+      if (document.visibilityState === 'visible' || state.settings.bar_mode === 'off') voice.say(event.text);
+    }
+    dispatchEvent(new CustomEvent('nova', { detail: event }));
+  };
+  socket.onclose = () => {
+    document.removeEventListener('visibilitychange', tell);
+    setTimeout(retry, 2000);
+  };
+}
+
+async function retry() {
+  try {
+    await fetch('/alive');
+    location.reload();
+  } catch {
+    if (!document.querySelector('.off')) document.querySelector('#toasts').append(el('div.toast.off', {}, 'The assistant is not running. Start it again and this page will reconnect.'));
+    setTimeout(retry, 3000);
+  }
+}
+
+voice.addEventListener('command', event => command(event.detail));
+voice.addEventListener('nothing', () => page === '' || toast('I did not hear you. Click the circle and try again.'));
+document.addEventListener('visibilitychange', () => document.visibilityState === 'visible' ? voice.waitForName() : voice.release());
+miniMic.addEventListener('click', () => voice.state === 'listening' ? voice.stop() : voice.listen());
+dial(miniMic.querySelector('canvas'));
+addEventListener('keydown', event => {
+  if (event.key === 'Escape') { voice.release(); voice.hush(); }
+  if (event.code === 'Space' && !event.repeat && !event.ctrlKey && !event.altKey && (event.target === document.body || event.target === view)) {
+    event.preventDefault();
+    voice.state === 'listening' ? voice.stop() : voice.listen();
+  }
+});
+addEventListener('hashchange', show);
+
+await attempt(async () => applySettings(await api('settings')));
+show();
+connect();

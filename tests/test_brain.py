@@ -1,0 +1,164 @@
+import json
+from datetime import datetime, timedelta
+
+import pytest
+
+from nova import ai, clock
+from nova.store import lock_secret
+
+SITES = [
+    ("hey nova open youtube", "https://www.youtube.com"),
+    ("Nova, can you please open google classroom", "https://classroom.google.com"),
+    ("open bbc dot com", "https://bbc.com"),
+    ("search amazon for shoes", "https://www.amazon.in/s?k=shoes"),
+    ("open youtube and search for physics lectures", "https://www.youtube.com/results?search_query=physics+lectures"),
+    ("google how to make tea", "https://www.google.com/search?q=how+to+make+tea"),
+    ("directions to vijayawada", "https://www.google.com/maps/dir/?api=1&destination=vijayawada"),
+    ("play movie leo", "https://www.justwatch.com/in/search?q=leo"),
+    ("watch leo movie on netflix", "https://www.netflix.com/search?q=leo"),
+    ("open vignan university website", "https://duckduckgo.com/?q=%21ducky+vignan+university"),
+]
+
+
+@pytest.mark.parametrize(("said", "url"), SITES)
+def test_opens_the_right_address(brain, did, said, url):
+    assert brain.handle(said).ok
+    assert did == [("url", url)]
+
+
+@pytest.mark.parametrize(
+    ("said", "kind", "start"),
+    [
+        ("what is html", "code", "HTML is the language"),
+        ("explain the difference between let and const", "code", "Use const"),
+        ("what is 25 times 4", "maths", "The answer is 100"),
+        ("can you tell me the time", "chat", "It is"),
+        ("time in london", "chat", "It is"),
+        ("suggest a comedy movie", "films", "For a comedy film"),
+        ("search for telugu movies", "films", "For a telugu film"),
+        ("delete downloads", "chat", "I don't delete files"),
+        ("what can you do", "help", "I can open"),
+        ("stop", "quiet", ""),
+        ("goodbye", "exit", "Goodbye"),
+    ],
+)
+def test_answers(brain, said, kind, start):
+    reply = brain.handle(said)
+    assert reply.kind == kind
+    assert reply.say.startswith(start)
+
+
+def test_apps_folders_and_songs(brain, did, home):
+    brain.handle("open vs code")
+    brain.handle("open gmail and whatsapp")
+    brain.handle("open my downloads folder")
+    brain.handle("play naatu naatu")
+    assert did == [("app", "Code"), ("url", "https://mail.google.com"), ("app", "WA"), ("show", home / "Downloads"), ("later",)]
+
+
+def test_two_commands_in_one_sentence(brain, did, home):
+    reply = brain.handle("open downloads and then play despacito")
+    assert did == [("show", home / "Downloads"), ("later",)]
+    assert "Downloads" in reply.say and "despacito" in reply.say
+
+
+def test_closing(brain, did):
+    assert brain.handle("close notepad").say == "Closed notepad."
+    assert brain.handle("close youtube").say == "Closed youtube."
+    assert ("close_tab", "youtube") in did
+    assert brain.handle("close all websites").kind == "confirm"
+    assert ("close_browsers",) not in did
+    brain.handle("yes")
+    assert ("close_browsers",) in did
+
+
+def test_risky_steps_need_a_yes(brain, did):
+    assert brain.handle("shut down the computer").kind == "confirm"
+    brain.handle("no")
+    brain.handle("yes")
+    assert did == []
+    brain.handle("restart the laptop")
+    brain.handle("open youtube")  # another command drops the question
+    brain.handle("yes")
+    assert ("power", "restart") not in did
+    brain.handle("shut down the computer")
+    brain.handle("yes please")
+    assert ("power", "shutdown") in did
+
+
+def test_reminders_tasks_and_notes(brain):
+    brain.handle("remind me to submit the assignment tomorrow at 9 am")
+    row = brain.store.rows("SELECT * FROM reminders")[0]
+    due = datetime.fromisoformat(row["due"])
+    assert row["text"] == "Submit the assignment"
+    assert (due.hour, due.date()) == (9, (datetime.now() + timedelta(days=1)).date())
+    brain.handle("add buy a notebook to my to-do list")
+    assert "Buy a notebook" in brain.handle("show my tasks").say
+    brain.handle("mark buy a notebook as done")
+    assert brain.handle("show my tasks").say == "Your task list is empty."
+    brain.handle("take a note the exam is on friday")
+    assert "the exam is on friday" in brain.handle("show my notes").say
+
+
+def test_remembers_the_name(brain):
+    brain.handle("my name is asha")
+    assert brain.handle("what is my name").say == "Your name is Asha."
+
+
+NOON = datetime(2026, 12, 26, 13, 0)
+
+
+@pytest.mark.parametrize(
+    ("text", "due", "rest"),
+    [
+        ("to study at 6 pm", datetime(2026, 12, 26, 18), "to study"),
+        ("to study at 6", datetime(2026, 12, 26, 18), "to study"),
+        ("for 6 am", datetime(2026, 12, 27, 6), ""),
+        ("in 20 minutes to drink water", datetime(2026, 12, 26, 13, 20), "to drink water"),
+        ("in half an hour to rest", datetime(2026, 12, 26, 13, 30), "to rest"),
+        ("to call home on sunday at 5:30 pm", datetime(2026, 12, 27, 17, 30), "to call home"),
+        ("to pay fees on 5 january at 10 am", datetime(2027, 1, 5, 10), "to pay fees"),
+        ("to read tomorrow", datetime(2026, 12, 27, 9), "to read"),
+        ("to call at 7 p.m.", datetime(2026, 12, 26, 19), "to call"),
+    ],
+)
+def test_when(text, due, rest):
+    assert clock.when(text, NOON) == (due, rest)
+
+
+def test_when_needs_a_time():
+    assert clock.when("to study hard", NOON) is None
+
+
+class Answer:
+    def __init__(self, status, content):
+        self.status_code, self.content, self.text = status, content, json.dumps(content)
+
+    def json(self):
+        return self.content
+
+
+def test_gemini_backup_and_commands(brain, did, monkeypatch):
+    asked = []
+
+    def post(url, headers, json, timeout):
+        asked.append(json["model"])
+        if len(asked) == 1:
+            return Answer(503, [{"error": {"message": "overloaded"}}])
+        return Answer(200, {"choices": [{"message": {"content": "COMMAND: open youtube"}}]})
+
+    monkeypatch.setattr(ai.httpx, "post", post)
+    monkeypatch.setattr(ai, "_busy_until", {})
+    brain.store.set("ai_key", lock_secret("a" * 39))
+    assert brain.handle("యూట్యూబ్ తెరువు").say == "Opening YouTube."
+    assert asked[:2] == [ai.MODELS[0], ai.MODELS[1]]
+
+
+def test_key_is_kept_when_google_is_busy_but_not_when_refused(brain, monkeypatch):
+    monkeypatch.setattr(ai, "_busy_until", {})
+    monkeypatch.setattr(ai.httpx, "post", lambda *a, **k: Answer(503, {"error": {"message": "overloaded"}}))
+    assert ai.save_key(brain.store, "x" * 39)["saved"]
+    brain.store.set("ai_key", "")
+    monkeypatch.setattr(ai.httpx, "post", lambda *a, **k: Answer(400, {"error": {"message": "API key not valid"}}))
+    assert not ai.save_key(brain.store, "x" * 39)["saved"]
+    assert not ai.ready(brain.store)

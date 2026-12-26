@@ -1,0 +1,23 @@
+<!DOCTYPE html>
+<html lang="en">
+<head><meta charset="utf-8"><title>Preview</title></head>
+<body>
+<script>
+  // Shows the student's page. It is sandboxed, so it cannot reach the assistant.
+  addEventListener('message', event => {
+    if (event.source !== parent || typeof event.data?.page !== 'string') return;
+    const tell = (level, parts) => parent.postMessage({ level, text: parts.map(part => {
+      if (typeof part === 'string') return part;
+      try { return part instanceof Error ? String(part) : JSON.stringify(part) ?? String(part); } catch { return String(part); }
+    }).join(' ') }, '*');
+    for (const level of ['log', 'info', 'warn', 'error']) console[level] = (...parts) => tell(level, parts);
+    // Opening a new document removes error handlers, so they travel with the page.
+    const handlers = `<script>onerror = message => { console.error(message); }; onunhandledrejection = event => { console.error('Unhandled promise: ' + event.reason); };<\/script>`;
+    document.open();
+    document.write(event.data.page.replace('<head>', () => '<head>' + handlers));
+    document.close();
+  }, { once: true });
+  parent.postMessage({ level: 'ready' }, '*');
+</script>
+</body>
+</html>

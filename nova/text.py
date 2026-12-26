@@ -1,0 +1,120 @@
+"""Clean up what the student said and turn number words into digits."""
+
+import re
+from dataclasses import dataclass, field
+
+UNITS = {
+    word: number
+    for number, word in enumerate(
+        "zero one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen "
+        "seventeen eighteen nineteen".split()
+    )
+}
+TENS = {
+    word: number * 10 for number, word in enumerate("twenty thirty forty fifty sixty seventy eighty ninety".split(), 2)
+}
+SCALES = {
+    "hundred": 100, "thousand": 1_000, "lakh": 100_000, "lakhs": 100_000, "million": 1_000_000,
+    "crore": 10_000_000, "crores": 10_000_000, "billion": 1_000_000_000,
+}  # fmt: skip
+NUMBER_WORD = re.compile(
+    rf"\b(?:{'|'.join([*UNITS, *TENS, *SCALES])})(?:[\s-]+(?:and\s+)?(?:{'|'.join([*UNITS, *TENS, *SCALES])})\b)*"
+    r"(?:\s+point(?:\s+(?:zero|one|two|three|four|five|six|seven|eight|nine))+)?\b",
+    re.I,
+)
+
+
+@dataclass
+class Reply:
+    """What the assistant says aloud, what it shows, and what the page can add to it."""
+
+    say: str
+    show: str = ""  # Markdown; the spoken words are shown when this is empty
+    kind: str = "chat"
+    data: dict = field(default_factory=dict)
+    ok: bool = True
+
+
+def _one_number(match: re.Match) -> str:
+    text = match.group()
+    words = re.split(r"[\s-]+", text.lower())
+    decimals = ""
+    if "point" in words:
+        at = words.index("point")
+        decimals = "." + "".join(str(UNITS[word]) for word in words[at + 1 :])
+        words = words[:at]
+    words = [word for word in words if word != "and"]
+    values = [UNITS.get(word, TENS.get(word)) for word in words]
+    # "one two three" is dictated digit by digit.
+    if len(words) > 1 and all(value is not None and value < 10 for value in values):
+        return "".join(map(str, values)) + decimals
+    total = part = 0
+    for word in words:
+        if word == "hundred":
+            part = max(part, 1) * 100
+        elif word in SCALES:
+            total += max(part, 1) * SCALES[word]
+            part = 0
+        else:
+            part += UNITS.get(word, TENS.get(word, 0))
+    return f"{total + part}{decimals}"
+
+
+def digits(text: str) -> str:
+    """'twenty five plus two lakh' becomes '25 plus 200000'."""
+    text = NUMBER_WORD.sub(_one_number, text)
+    text = re.sub(r"(?<=\d),(?=\d{2,3}\b)", "", text)  # 1,00,000
+    return re.sub(
+        r"\b(\d+(?:\.\d+)?)\s+(hundred|thousand|lakhs?|million|crores?|billion)\b",
+        lambda m: f"{float(m[1]) * SCALES[m[2].lower()]:.10g}".replace("e+", "*10^"),
+        text,
+        flags=re.I,
+    )
+
+
+POLITE = re.compile(
+    r"^(?:(?:please|kindly|ok|okay|now|so|just)\s+|"
+    r"(?:can|could|would|will) you (?:please )?|"
+    r"i (?:want|need|would like) (?:you )?to (?!know\b|learn\b|be\b)|i'd like (?:you )?to )",
+    re.I,
+)
+
+
+def tidy(text: str, name: str = "Nova") -> str:
+    """Remove the wake word, polite phrases and extra spaces."""
+    text = re.sub(r"\s+", " ", text.replace("\u2019", "'")).strip()
+    text = strip_wake(text, name)[1]
+    while (shorter := POLITE.sub("", text)) != text:
+        text = shorter
+    text = re.sub(r"[\s,]+(?:please|for me|for me please|right now)[.!?]*$", "", text, flags=re.I)
+    return re.sub(r"(?<=[\w)])[.?!]+$", "", text).strip()
+
+
+def strip_wake(text: str, name: str) -> tuple[bool, str]:
+    """Find 'Nova' or 'Hey Nova' at the start. Returns whether it was there, and the rest."""
+    found = re.match(rf"\s*(?:(?:hey|hi|hello|ok|okay)[\s,]+)?{re.escape(name)}\b[\s,.!?]*", text, re.I)
+    if not found:
+        return False, text
+    rest = text[found.end() :].strip()
+    return True, rest or ("hello" if re.match(r"\s*(?:hey|hi|hello)\b", text, re.I) else "")
+
+
+def number(value: float) -> str:
+    """Write a number without a pointless '.0' or a long tail."""
+    if value == int(value) and abs(value) < 1e15:
+        return f"{int(value):,}"
+    return f"{value:,.6g}" if abs(value) < 1 else f"{value:,.4f}".rstrip("0").rstrip(".")
+
+
+def plain(markdown: str, limit: int = 420) -> str:
+    """The part of a written answer that makes sense when read aloud."""
+    text = re.sub(r"```.*?(?:```|$)", " ", markdown, flags=re.S)
+    text = re.sub(r"\$\$.*?\$\$|^\s*\|.*$", " ", text, flags=re.S | re.M)
+    text = re.sub(r"\[([^\]]+)\]\([^)]*\)", r"\1", text)
+    text = re.sub(r"^\s*(?:#+|[-*+]|\d+\.|>)\s+", "", text, flags=re.M)
+    text = re.sub(r"\s+", " ", re.sub(r"[*_`#$\\]+", "", text)).strip()
+    if len(text) <= limit:
+        return text
+    cut = text[:limit]
+    end = max(cut.rfind(mark) for mark in (". ", "? ", "! ", "। "))
+    return cut[: end + 1] if end > 80 else cut.rsplit(" ", 1)[0] + "…"

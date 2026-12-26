@@ -1,0 +1,366 @@
+"""The small bar at the top of the screen. It appears when the page is closed or out of view."""
+
+import ctypes
+import logging
+import math
+import queue
+import sys
+import threading
+import time
+import tkinter as tk
+
+from .brain import Brain
+from .server import Hub
+from .store import Store
+from .text import strip_wake
+from .voice import Ears, Listener, MicrophoneProblem, Speaker
+
+log = logging.getLogger("nova.bar")
+INK, RAISED, LINE, TEXT, MUTED = "#0d1430", "#1a2450", "#2c3a78", "#eef1ff", "#a3afdf"
+COLOURS = {"idle": "#ffd23f", "listening": "#ff7a66", "thinking": "#7fa2ff", "speaking": "#6fe3b4"}
+STATUS = {"listening": "Listening…", "thinking": "One moment…"}
+WIDTH, HEIGHT, SMALL, TICKS = 500, 60, 60, 30
+WINDOWS = sys.platform == "win32"
+
+
+class Bar:
+    def __init__(self, hub: Hub, brain: Brain, store: Store, open_page, quit_app):
+        self.hub, self.brain, self.store = hub, brain, store
+        self.open_page, self.quit_app = open_page, quit_app
+        self.events: queue.Queue[dict] = queue.Queue()
+        self.state, self.message, self.shown, self.small = "idle", "", False, False
+        self.closing = False
+        self.pages, self.visible, self.away_since = 0, 0, time.monotonic()
+        self.busy = threading.Lock()  # one spoken command at a time
+        self.speaker, self.listener = Speaker(store.get("voice_rate")), Listener()
+        self._screen()
+        hub.listeners.append(self.events.put)
+        Ears(self.listener, self.speaker, lambda: store.get("language"), self._ears_open, self._overheard)
+        if WINDOWS:
+            threading.Thread(target=self._hotkey, name="hotkey", daemon=True).start()
+
+    # Drawing
+
+    def _screen(self) -> None:
+        if WINDOWS:
+            ctypes.windll.shcore.SetProcessDpiAwareness(1)
+        self.root = root = tk.Tk()
+        root.withdraw()
+        root.overrideredirect(True)
+        root.attributes("-topmost", True)
+        root.configure(bg=INK)
+        root.title("Nova bar")
+        self.scale = max(1.0, root.winfo_fpixels("1i") / 96)
+        self.canvas = tk.Canvas(root, bg=INK, highlightthickness=0, bd=0)
+        self.canvas.pack(fill="both", expand=True)
+        self.entry = tk.Entry(
+            root, bg=RAISED, fg=TEXT, insertbackground=TEXT, relief="flat", font=("Segoe UI", 12), highlightthickness=1,
+            highlightbackground=LINE, highlightcolor=COLOURS["idle"],
+        )  # fmt: skip
+        self.entry.bind("<Return>", self._typed)
+        self.entry.bind("<Escape>", lambda event: self._stop_typing())
+        self.canvas.bind("<Button-1>", self._press)
+        self.canvas.bind("<B1-Motion>", self._drag)
+        self.canvas.bind("<ButtonRelease-1>", self._release)
+        self.canvas.bind("<Button-3>", self._menu)
+        self.canvas.bind("<Motion>", lambda event: self.canvas.configure(cursor="hand2" if self._spot(event.x) != "text" else "xterm"))
+        self.place: tuple[int, int] | None = None  # where the student dragged it
+        self.typing = False
+        self._pressed = None
+        self._layout()
+        if WINDOWS:
+            root.update_idletasks()
+            window = ctypes.windll.user32.GetAncestor(root.winfo_id(), 2)
+            round_corners = ctypes.c_int(2)
+            ctypes.windll.dwmapi.DwmSetWindowAttribute(window, 33, ctypes.byref(round_corners), 4)
+
+    def px(self, value: float) -> int:
+        return round(value * self.scale)
+
+    def _layout(self) -> None:
+        """Size the window for the message and draw what does not move."""
+        canvas, px = self.canvas, self.px
+        canvas.delete("all")
+        width, height = (SMALL, SMALL) if self.small else (WIDTH, HEIGHT)
+        if not self.small:
+            text = STATUS.get(self.state) or self.message or f"Click the circle and speak, or click here to type to {self.brain.name}"
+            item = canvas.create_text(
+                px(66), px(20), text=text, anchor="nw", width=px(WIDTH - 66 - 86), fill=TEXT if self.message or self.state in STATUS else MUTED,
+                font=("Segoe UI", 11), tags="words",
+            )  # fmt: skip
+            box = canvas.bbox(item)
+            lines = (box[3] - box[1]) / self.scale
+            if lines > 130:  # keep the bar small; the page has the whole answer
+                canvas.itemconfigure(item, text=text[:260].rsplit(" ", 1)[0] + "…")
+                box = canvas.bbox(item)
+                lines = (box[3] - box[1]) / self.scale
+            height = max(HEIGHT, round(lines + 28))
+            canvas.coords(item, px(66), (px(height) - (box[3] - box[1])) // 2)
+            for x, kind in ((WIDTH - 60, "page"), (WIDTH - 24, "small")):
+                y = 30
+                if kind == "page":
+                    canvas.create_line(px(x - 6), px(y + 6), px(x + 6), px(y - 6), fill=MUTED, width=px(2))
+                    canvas.create_line(px(x - 3), px(y - 6), px(x + 6), px(y - 6), px(x + 6), px(y + 3), fill=MUTED, width=px(2))
+                else:
+                    canvas.create_line(px(x - 7), px(y), px(x + 7), px(y), fill=MUTED, width=px(2))
+        canvas.create_rectangle(0, 0, px(width) - 1, px(height) - 1, outline=LINE)
+        for tick in range(TICKS):
+            canvas.create_line(0, 0, 0, 0, width=px(2), capstyle="round", tags=("tick", f"tick{tick}"))
+        canvas.create_oval(px(21), px(21), px(39), px(39), outline="", tags="heart")
+        x, y = self.place or ((self.root.winfo_screenwidth() - px(width)) // 2, px(10))
+        self.root.geometry(f"{px(width)}x{px(height)}+{x}+{y}")
+        self._ring()
+
+    def _ring(self) -> None:
+        """One frame of the ring of marks around the circle."""
+        now, colour = time.monotonic(), COLOURS[self.state]
+        for tick in range(TICKS):
+            angle = tick / TICKS * math.tau
+            if self.state == "listening":
+                size = 4 + 4 * abs(math.sin(now * 5 + tick * 0.9))
+            elif self.state == "thinking":
+                size = 2 + 7 * max(0, math.cos(angle - now * 5)) ** 3
+            elif self.state == "speaking":
+                size = 3 + 5 * abs(math.sin(now * 7 + math.sin(tick * 1.7) * 3))
+            else:
+                size = 4
+            inner, outer = 14, 14 + size
+            points = [self.px(30 + radius * way(angle)) for radius in (inner, outer) for way in (math.cos, math.sin)]
+            self.canvas.coords(f"tick{tick}", *points)
+        self.canvas.itemconfigure("tick", fill=colour)
+        self.canvas.itemconfigure("heart", fill=colour)
+
+    # Clicking, typing and dragging
+
+    def _spot(self, x: float) -> str:
+        x /= self.scale
+        if self.small or x < 58:
+            return "voice"
+        return "small" if x > WIDTH - 42 else "page" if x > WIDTH - 80 else "text"
+
+    def _press(self, event) -> None:
+        self._pressed = (event.x_root, event.y_root, self.root.winfo_x(), self.root.winfo_y(), False)
+
+    def _drag(self, event) -> None:
+        if self._pressed:
+            x, y, left, top, moved = self._pressed
+            if moved or abs(event.x_root - x) + abs(event.y_root - y) > 6:
+                self._pressed = (x, y, left, top, True)
+                self.place = (left + event.x_root - x, max(0, top + event.y_root - y))
+                self.root.geometry(f"+{self.place[0]}+{self.place[1]}")
+
+    def _release(self, event) -> None:
+        pressed, self._pressed = self._pressed, None
+        if not pressed or pressed[4]:
+            return
+        spot = self._spot(event.x)
+        if self.small:
+            self._resize(False)
+        elif spot == "voice":
+            self.talk()
+        elif spot == "page":
+            self.open_page()
+        elif spot == "small":
+            self._resize(True)
+        else:
+            self._start_typing()
+
+    def _resize(self, small: bool) -> None:
+        self._stop_typing()
+        if self.place:  # keep the middle where it is
+            shift = self.px(WIDTH - SMALL) // 2
+            self.place = (max(0, self.place[0] + (shift if small else -shift)), self.place[1])
+        self.small = small
+        self._layout()
+
+    def _start_typing(self) -> None:
+        self.typing = True
+        self.speaker.stop()
+        self.entry.delete(0, "end")
+        self.entry.place(x=self.px(62), y=self.px(12), width=self.px(WIDTH - 62 - 86), height=self.px(36))
+        self.root.focus_force()
+        self.entry.focus_set()
+
+    def _stop_typing(self) -> None:
+        self.typing = False
+        self.entry.place_forget()
+
+    def _typed(self, event) -> None:
+        text = self.entry.get().strip()
+        self._stop_typing()
+        if text:
+            threading.Thread(target=self._command, args=(text,), daemon=True).start()
+
+    def _menu(self, event) -> None:
+        menu = tk.Menu(self.root, tearoff=False)
+        hands_free = self.store.get("hands_free")
+        menu.add_command(label="Open the page", command=self.open_page)
+        menu.add_command(label=f"{'Stop' if hands_free else 'Start'} listening for “{self.brain.name}”", command=lambda: self._hands_free(not hands_free))
+        menu.add_separator()
+        menu.add_command(label="Quit", command=self.quit_app)
+        menu.tk_popup(event.x_root, event.y_root)
+
+    def _hands_free(self, on: bool) -> None:
+        self.store.set("hands_free", on)
+        self.hub.notify({"type": "settings"})
+
+    # Voice
+
+    def talk(self) -> None:
+        if self.state == "listening":
+            self.listener.cancelled.set()
+            return
+        self.speaker.stop()
+        threading.Thread(target=self._listen, daemon=True).start()
+
+    def _listen(self) -> None:
+        if not self.busy.acquire(blocking=False):
+            return
+        text = ""
+        try:
+            self._show("listening")
+            text = self.listener.listen(self.store.get("language"), on_heard=lambda: self._show("thinking"))
+            if not text:
+                self._show("idle", "" if self.listener.cancelled.is_set() else "I did not hear you. Click the circle and try again.")
+        except MicrophoneProblem as problem:
+            self._show("idle", str(problem))
+        finally:
+            self.busy.release()
+        if text:
+            self._command(text)
+
+    def _command(self, text: str) -> None:
+        again = False
+        with self.busy:
+            self._show("thinking")
+            reply = self.brain.handle(text)
+            words = reply.say or reply.show
+            if reply.kind == "quiet":
+                self.speaker.stop()
+                self._show("idle", "")
+                return
+            self._show("idle", words)
+            if self.store.get("speak") and reply.say:
+                self.speaker.rate = self.store.get("voice_rate")
+                self.speaker.say(reply.say)
+            if reply.kind == "exit":
+                time.sleep(1.8)
+                self.events.put({"type": "quit"})
+            again = reply.kind == "confirm"
+        if again:  # hear the yes or no without another click
+            while self.speaker.busy.is_set():
+                time.sleep(0.1)
+            self._listen()
+
+    def _ears_open(self) -> bool:
+        return self.shown and not self.typing and self.store.get("hands_free") and not self.busy.locked()
+
+    def _overheard(self, text: str) -> None:
+        called, rest = strip_wake(text, self.brain.name)
+        if not called:
+            return
+        if rest:
+            self._command(rest)
+        else:
+            self.speaker.say("Yes?")
+            time.sleep(0.7)
+            self._listen()
+
+    def _show(self, state: str, message: str | None = None) -> None:
+        """Change what the bar shows. Safe to call from any thread."""
+        self.events.put({"type": "state", "state": state, "message": message})
+
+    def _hotkey(self) -> None:
+        """Ctrl+Alt+V starts listening from anywhere."""
+        from ctypes import wintypes
+
+        user32 = ctypes.windll.user32
+        if not user32.RegisterHotKey(None, 1, 0x4003, 0x56):  # Ctrl, Alt, no repeat
+            log.warning("Ctrl+Alt+V is used by another program")
+            return
+        message = wintypes.MSG()
+        while user32.GetMessageW(ctypes.byref(message), None, 0, 0) > 0:
+            if message.message == 0x0312:
+                self.events.put({"type": "hotkey"})
+
+    # Main loop
+
+    def _wanted(self) -> bool:
+        mode = self.store.get("bar_mode")
+        if mode == "off":
+            return False
+        away = not self.pages if mode == "closed" else not self.visible
+        return away and time.monotonic() - self.away_since > 1.2  # a reload takes a moment
+
+    def _handle(self, event: dict) -> None:
+        kind = event["type"]
+        if kind == "presence":
+            was_away = not self.visible
+            self.pages, self.visible = event["open"], event["visible"]
+            if not was_away and not self.visible:
+                self.away_since = time.monotonic()
+        elif kind == "state":
+            self.state = event["state"]
+            if event["message"] is not None:
+                self.message = event["message"]
+            self._layout()
+        elif kind == "hotkey":
+            if self.visible:
+                self.hub.notify({"type": "listen"})
+            else:
+                self.away_since, self.small = 0, False
+                self.talk()
+        elif kind == "reminder":
+            self.message = event["text"]
+            if not self.visible:
+                self.root.bell()
+                if self.store.get("speak"):
+                    self.speaker.say(event["text"])
+                self.small = False
+            self._layout()
+        elif kind == "settings":
+            self._layout()
+        elif kind == "said":
+            self.message = event["text"]
+            self._layout()
+        elif kind == "quit":
+            self.quit_app()
+        elif kind == "close":
+            self.closing = True
+
+    def _tick(self) -> None:
+        if self.closing:
+            self.root.destroy()
+            return
+        try:
+            while True:
+                self._handle(self.events.get_nowait())
+        except queue.Empty:
+            pass
+        except Exception:
+            log.exception("The bar could not handle an event")
+        if self.state == "idle" and self.speaker.busy.is_set():
+            self.state = "speaking"
+        elif self.state == "speaking" and not self.speaker.busy.is_set():
+            self.state = "idle"
+            self._ring()
+        wanted = self._wanted() or self.state in ("listening", "thinking") and not self.visible
+        if wanted != self.shown:
+            self.shown = wanted
+            if wanted:
+                self._layout()
+                self.root.deiconify()
+                self.root.attributes("-topmost", True)
+            else:
+                self._stop_typing()
+                self.root.withdraw()
+        if self.shown and self.state != "idle":
+            self._ring()
+        self.root.after(40 if self.state != "idle" else 120, self._tick)
+
+    def run(self) -> None:
+        self._tick()
+        self.root.mainloop()
+
+    def close(self) -> None:
+        self.events.put({"type": "close"})

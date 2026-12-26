@@ -1,0 +1,37 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="dark">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="nova-token" content="{{token}}">
+  <title>Nova voice assistant</title>
+  <link rel="icon" href="/static/logo.svg" type="image/svg+xml">
+  <link rel="preload" href="/static/vendor/fonts/schibsted.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="stylesheet" href="/static/vendor/katex/katex.min.css">
+  <link rel="stylesheet" href="/static/styles.css?v={{version}}">
+  <script src="/static/js/theme.js"></script>
+  <script src="/static/vendor/katex/katex.min.js" defer></script>
+  <script src="/static/vendor/marked.js" defer></script>
+  <script src="/static/vendor/purify.js" defer></script>
+  <script src="/static/vendor/highlight.js" defer></script>
+  <script src="/static/vendor/acorn.js" defer></script>
+  <script src="/static/js/main.js" type="module"></script>
+</head>
+<body>
+  <a class="skip" href="#view">Skip to the page</a>
+  <nav class="rail" aria-label="Pages">
+    <a class="brand" href="#/" aria-label="Assistant home"><img src="/static/logo.svg" alt="" width="40" height="40"></a>
+    <a href="#/" data-page=""><svg><use href="/static/icons.svg#message-circle"/></svg><span>Talk</span></a>
+    <a href="#/movies" data-page="movies"><svg><use href="/static/icons.svg#film"/></svg><span>Movies</span></a>
+    <a href="#/folders" data-page="folders"><svg><use href="/static/icons.svg#folder-open"/></svg><span>Folders</span></a>
+    <a href="#/maths" data-page="maths"><svg><use href="/static/icons.svg#sigma"/></svg><span>Maths</span></a>
+    <a href="#/code" data-page="code"><svg><use href="/static/icons.svg#code-xml"/></svg><span>Code</span></a>
+    <a href="#/planner" data-page="planner"><svg><use href="/static/icons.svg#calendar-check"/></svg><span>Planner</span></a>
+    <a href="#/settings" data-page="settings"><svg><use href="/static/icons.svg#settings"/></svg><span>Settings</span></a>
+  </nav>
+  <main id="view" tabindex="-1"></main>
+  <button id="mini-mic" class="mini-mic" type="button" aria-label="Speak a command" hidden><canvas width="120" height="120"></canvas></button>
+  <div id="toasts" role="status" aria-live="polite"></div>
+  <noscript>This page needs JavaScript.</noscript>
+</body>
+</html>
