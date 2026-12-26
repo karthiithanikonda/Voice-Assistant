@@ -90,6 +90,7 @@ class Brain(Daily):
         self._lock = threading.Lock()
         self._last: tuple[float, str] = (0.0, "")  # the website or app that "close it" means
         self._played: tuple[str, int] = ("", 0)  # the last search for a video, and which result was played
+        self._shown: dict[str, int] = {}  # the window of each app that was opened
         self._folder: tuple[float, Path | None] = (0.0, None)  # the folder that was opened last
         self._music = False  # whether something was playing while the last command was said
         self._writing: dict | None = None  # the window that gets what is said, and the length of what was written last
@@ -461,6 +462,8 @@ class Brain(Daily):
 
     def open(self, match) -> Reply | None:
         name = match["what"].strip()
+        if folder := re.fullmatch(r"(?:the |my )?(?:folder|directory)(?: called| named)? (.+)", name, re.I):
+            return self._open_one(f"{folder[1]} folder")
         pieces = [piece for piece in re.split(r"\s*(?:,|\band\b)\s*", name) if piece]
         if 1 < len(pieces) <= 5 and all(web.site_name(p) or web.address(p) or files.known(p) or windows.find_app(p) for p in pieces):
             opened = [self._open_one(piece) for piece in pieces]
@@ -581,7 +584,11 @@ class Brain(Daily):
         if windows.close_folder(name):
             return Reply(f"Closed {name}.", kind="close")
         if count := windows.close_app(name):
+            self._shown.clear()
             return Reply(f"Closed {name}." if count == 1 else f"Closed {count} {name} windows.", kind="close")
+        app = windows.find_app(name)
+        if app and windows.close_window(self._shown.pop(app[0], None)):
+            return Reply(f"Closed {name}.", kind="close")
         # Google opens under other titles, such as "cats - Google Search".
         words = {"twitter": " / X", "x": " / X", "prime video": "Prime Video", "google classroom": "Classroom", "node js": "Node.js"}.get(site or "", site or name)
         if windows.close_tab(words):
@@ -860,6 +867,8 @@ class Brain(Daily):
     def _bring(self, app: str, before: set) -> None:
         """Windows may leave a new window behind the others. Also gets a writing app ready for dictation."""
         handle = windows.wait_for_app(app, before)
+        if handle:
+            self._shown[app] = handle
         if handle and app in WRITERS:
             windows.blank_page(app, handle, before)
             self._writing = {"handle": windows.foreground(), "app": app, "last": 0, "text": ""}

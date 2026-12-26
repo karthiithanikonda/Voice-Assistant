@@ -383,8 +383,8 @@ def say(brain, *lines):
 
 
 def test_writes_what_is_said_in_notepad_until_it_is_told_to_stop(brain, did, notepad):
-    say(brain, "my name is Bharathi full stop", "I like to play games", "comma and open the window", "new line", "what is your name question mark")
-    assert notepad["text"] == "My name is Bharathi. I like to play games, and open the window\nWhat is your name?"
+    say(brain, "my name is Asha full stop", "I like to play games", "comma and open the window", "new line", "what is your name question mark")
+    assert notepad["text"] == "My name is Asha. I like to play games, and open the window\nWhat is your name?"
     say(brain, "extra words", "delete that", "stop typing", "it was good")
     assert notepad["text"].endswith("name?")
 
@@ -428,3 +428,11 @@ def test_songs_from_a_film(brain, did):
 def test_a_song_is_paused_before_writing(brain, did):
     brain.handle(brain.choose(["open Notepad"], music=True))
     assert ("keys", "play_pause") in did or ("press", "play_pause") in did
+
+
+@pytest.mark.parametrize("said", ["open the folder Nova test", "open folder called Nova test", "open Nova test folder", "open my Nova test folder"])
+def test_opens_a_folder_by_its_name(brain, home, did, said):
+    (home / "Documents" / "Nova test").mkdir()
+    (home / "Documents" / "Nova test" / "a.pdf").write_text("x")
+    assert brain.handle(said).ok
+    assert "in Nova test by name" in brain.handle("arrange my files by name").say

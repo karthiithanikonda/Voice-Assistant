@@ -41,6 +41,7 @@ def did(monkeypatch):
     monkeypatch.setattr(windows, "open_whatsapp", lambda address: False)
     monkeypatch.setattr(windows, "wait_for_app", lambda name, before: 1)
     monkeypatch.setattr(windows, "close_front_tab", lambda: actions.append(("close_front_tab",)) or True)
+    monkeypatch.setattr(windows, "close_window", lambda handle: False)
     monkeypatch.setattr(windows, "close_folder", lambda name: name in ("Documents", "Downloads") and actions.append(("close_folder", name)) is None)
     monkeypatch.setattr(windows, "explorer_folder", lambda: None)
     monkeypatch.setattr(windows, "front_page", lambda: "")

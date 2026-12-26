@@ -71,6 +71,7 @@ PROGRAMS = {
 
 _start_menu: dict[str, str] = {}
 _scan_lock = threading.Lock()
+_scanned = [0.0]
 
 
 def start_menu(refresh: bool = False) -> dict[str, str]:
@@ -109,6 +110,9 @@ def find_app(spoken: str) -> tuple[str, str] | None:
         best = min(whole_words, key=len)
         return best, apps[best]
     close = difflib.get_close_matches(name, apps, n=1, cutoff=0.82)
+    if not close and WINDOWS and time.monotonic() - _scanned[0] > 120:
+        _scanned[0] = time.monotonic()  # perhaps it was installed a moment ago, so look again for the next time
+        threading.Thread(target=start_menu, args=(True,), daemon=True).start()
     return (close[0], apps[close[0]]) if close else None
 
 
@@ -211,6 +215,14 @@ def close_app(spoken: str) -> int:
     for window in found:
         _ask_to_close(window)
     return len(found)
+
+
+def close_window(handle) -> bool:
+    """Close one window, when it is still there."""
+    found = next((window for window in windows() if window["handle"] == handle), None)
+    if found:
+        _ask_to_close(found)
+    return bool(found)
 
 
 def close_folder(name: str) -> bool:
@@ -469,6 +481,8 @@ def wait_for_app(name: str, before: set, seconds: float = 10):
         found = [window for window in windows() if matches_app(window, name.lower()) or _clean(name) in _clean(window["title"])]
         found = [window for window in found if PAGE_TITLE not in window["title"]]
         new = [window for window in found if window["handle"] not in before]
+        if not found and time.monotonic() - start > 1.5:  # its window has another name than the app
+            new = [window for window in windows() if window["handle"] not in before and window["program"] not in BROWSERS]
         # Some apps show the window they already had, so accept that after a moment.
         if ready := new or (found if time.monotonic() - start > 2.5 else []):
             time.sleep(0.6)
