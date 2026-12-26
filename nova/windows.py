@@ -279,9 +279,10 @@ def click(x: int, y: int) -> None:
     before = wintypes.POINT()
     user32.GetCursorPos(ctypes.byref(before))
     user32.SetCursorPos(x, y)
-    user32.mouse_event(2, 0, 0, 0, 0)
-    user32.mouse_event(4, 0, 0, 0, 0)
-    time.sleep(0.05)
+    # Web pages only notice a click when the mouse rests there for a moment.
+    for event in (1, 2, 4):
+        user32.mouse_event(event, 0, 0, 0, 0)
+        time.sleep(0.08)
     user32.SetCursorPos(before.x, before.y)
 
 

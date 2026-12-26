@@ -15,7 +15,7 @@ log = logging.getLogger(__name__)
 BUTTON, CHECK, COMBO, EDIT, LINK, ITEM, MENU_ITEM, TAB, TREE_ITEM, TEXT, DATA_ITEM = (
     50000, 50002, 50003, 50004, 50005, 50007, 50011, 50019, 50024, 50020, 50029,
 )  # fmt: skip
-_NAME, _KIND, _INVOKE, _VALUE, _SELECT, _DEFAULT = 30005, 30003, 10000, 10002, 10010, 10018
+_NAME, _KIND, _INVOKE, _VALUE, _SELECT = 30005, 30003, 10000, 10002, 10010
 _here = threading.local()
 
 
@@ -55,10 +55,6 @@ class Control:
     def put(self, text: str) -> None:
         """Fill in a search box without using the keyboard."""
         self._pattern(_VALUE, "Value").SetValue(text)
-
-    def default(self) -> None:
-        """What a click would do, without moving the mouse."""
-        self._pattern(_DEFAULT, "LegacyIAccessible").DoDefaultAction()
 
     def _pattern(self, number: int, name: str):
         pattern = self.element.GetCurrentPattern(number)

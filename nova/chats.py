@@ -89,19 +89,24 @@ def _rows(page: int) -> list[Chat]:
     return found
 
 
-def _search(page: int, text: str) -> list[Chat]:
+def _search(page: int, text: str, wanted: str = "") -> list[Chat]:
+    """Type in the search box and wait until the list stops changing, or until it shows the wanted name."""
     box = screen.control(page, SEARCH_BOX + "|^$", EDIT)
     if not box:
         return []
     before = [chat.name for chat in _rows(page)]
-    box.put(text)
-    for _ in range(6):
+    if box.text != text:
+        box.put(text)
+    last, stop = None, time.monotonic() + 2.4
+    while True:
         time.sleep(0.25)
         found = _rows(page)
-        if [chat.name for chat in found] != before:
-            time.sleep(0.2)
-            return _rows(page)
-    return _rows(page)
+        shown = [chat.name for chat in found]
+        if wanted and any(same(name, wanted) for name in shown):
+            return found
+        if time.monotonic() > stop or not wanted and shown and shown == last and shown != before:
+            return found
+        last = shown
 
 
 def look(said: str) -> list[Chat]:
@@ -129,7 +134,9 @@ def _name(box) -> str:
 
 
 def same(one: str | None, other: str | None) -> bool:
-    return bool(one and other) and re.sub(r"\W", "", one).lower() == re.sub(r"\W", "", other).lower()
+    """The list says "Asha (You)" where the open chat says "Asha"."""
+    one, other = (re.sub(r"\W", "", re.sub(r"\s*\(you\)\s*$", "", name or "", flags=re.I)).lower() for name in (one, other))
+    return bool(one) and one == other
 
 
 def open_chat(name: str) -> bool:
@@ -140,19 +147,16 @@ def open_chat(name: str) -> bool:
     if same(current(), name):
         _clear(page)
         return _front()
-    for text in (name[:25], names.beginnings(name)[0] if names.beginnings(name) else name[:3]):
-        chat = next((chat for chat in _rows(page) if same(chat.name, name)), None) or next((chat for chat in _search(page, text) if same(chat.name, name)), None)
-        if not chat:
+    for text in [re.sub(r"\s*\(.*", "", name)[:25], *names.beginnings(name)[:1]]:
+        chat = next((chat for chat in _search(page, text, name) if same(chat.name, name)), None)
+        if not chat or not _front():
             continue
-        for press in (chat.row.default, chat.row.click):
-            if press == chat.row.click and not _front():
-                break
-            press()
-            for _ in range(8):
-                time.sleep(0.2)
-                if same(current(), name):
-                    _clear(page)
-                    return _front()
+        chat.row.click()
+        for _ in range(10):
+            time.sleep(0.2)
+            if same(current(), name):
+                _clear(page)
+                return True
     return False
 
 
@@ -175,8 +179,11 @@ def write(name: str, text: str) -> bool:
     windows.press("ctrl", "a")
     if not windows.paste(text):
         return False
-    time.sleep(0.2)
-    return waiting(name) == _flat(text)
+    for _ in range(8):
+        time.sleep(0.2)
+        if waiting(name) == _flat(text):
+            return True
+    return False
 
 
 def _flat(text: str) -> str:
