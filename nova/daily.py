@@ -103,9 +103,11 @@ class Daily:
         return self.google_it(match)
 
     def call(self, match) -> Reply:
-        app = windows.find_app("whatsapp")
-        opened = windows.open_app(app[1]) if app else web.open_url("https://web.whatsapp.com")
-        return Reply(f"I opened WhatsApp. Choose {match['what']} and press the call button." if opened else "I could not open WhatsApp.", kind="open", ok=bool(opened))
+        def ring(name: str) -> Reply:
+            self._open_person(name)
+            return Reply("The chat is open. Press the call button at the top.", kind="open", data={"private": True})
+
+        return self._person(match["what"], ring)
 
     def close_all(self, match) -> Reply | None:
         if not re.search(r"\b(?:all|every|everything|windows|apps|applications|programs)\b", match[0], re.I):

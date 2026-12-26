@@ -167,6 +167,10 @@ def windows() -> list[dict]:
     return found
 
 
+def minimised(handle) -> bool:
+    return bool(WINDOWS and user32.IsIconic(handle))
+
+
 def _cloaked(handle) -> bool:
     """Store apps that sleep, and windows on another desktop, count as visible although nobody sees them."""
     cloaked = wintypes.DWORD()
@@ -268,6 +272,19 @@ def press(*names: str) -> None:
         user32.keybd_event(KEYS[name], 0, 3 if name in EXTENDED else 2, 0)
 
 
+def click(x: int, y: int) -> None:
+    """Click a place on the screen and put the mouse back where the student had it."""
+    if not WINDOWS:
+        return
+    before = wintypes.POINT()
+    user32.GetCursorPos(ctypes.byref(before))
+    user32.SetCursorPos(x, y)
+    user32.mouse_event(2, 0, 0, 0, 0)
+    user32.mouse_event(4, 0, 0, 0, 0)
+    time.sleep(0.05)
+    user32.SetCursorPos(before.x, before.y)
+
+
 def bring_forward(handle) -> bool:
     if user32.GetForegroundWindow() == handle:
         return True  # pressing Alt here would open the program's menu
@@ -366,6 +383,8 @@ class _Input(ctypes.Structure):
 
 def front_window() -> dict | None:
     """The window the student works in. There is none while our own page is in front, so that nothing is typed in a window nobody looks at."""
+    if not WINDOWS:
+        return None
     front = foreground()
     if front and PAGE_TITLE in _title(front):
         return None
@@ -439,7 +458,7 @@ def _clipboard(text: str | None = None) -> str | None:
 _borrowed: dict = {}  # the text that was on the clipboard before we used it
 
 
-def _paste(text: str) -> bool:
+def paste(text: str) -> bool:
     """Put text in the front window at once. The clipboard gets its old text back a little later, because some programs read it late."""
     if _borrowed.get("number") == user32.GetClipboardSequenceNumber():
         _borrowed["timer"].cancel()
@@ -470,7 +489,7 @@ def write(text: str, only=None) -> str | None:
     if not window or only and window["handle"] != only or not bring_forward(window["handle"]):
         return None
     # Notepad loses letters that arrive quickly, so paste. The calculator only takes keys.
-    if window["title"] != "Calculator" and _paste(text):
+    if window["title"] != "Calculator" and paste(text):
         return window["title"]
     raw = text.encode("utf-16-le")
     for at in range(0, len(raw), 2):
@@ -528,8 +547,8 @@ def keep_in_front(app: str, handle):
     return handle
 
 
-def explorer_folder() -> str | None:
-    """The folder that File Explorer shows, when it is in front."""
+def _explorer():
+    """The File Explorer window in front, as an object that knows its folder and can go to another one."""
     window = front_window() if WINDOWS else None
     if not window or window["class"] != "CabinetWClass":
         return None
@@ -540,12 +559,42 @@ def explorer_folder() -> str | None:
         comtypes.CoInitialize()
         shell = comtypes.client.CreateObject("Shell.Application", dynamic=True)
         opened = [item for item in (shell.Windows().Item(number) for number in range(shell.Windows().Count)) if item and item.HWND == window["handle"]]
-        paths = [item.Document.Folder.Self.Path for item in opened]
         # A window can have several tabs. The one in front gives the window its title.
-        return next((path for path in paths if os.path.basename(path).lower() in window["title"].lower()), None) or (paths[0] if len(paths) == 1 else None)
+        for item in opened:
+            folder = item.Document.Folder
+            if (folder.Title or "").lower() in window["title"].lower() or os.path.basename(folder.Self.Path).lower() in window["title"].lower():
+                return item
+        return opened[0] if len(opened) == 1 else None
     except Exception:
         log.exception("Could not ask File Explorer for its folder")
         return None
+
+
+def explorer_folder() -> str | None:
+    """The folder that File Explorer shows, when it is in front."""
+    item = _explorer()
+    return item.Document.Folder.Self.Path if item else None
+
+
+def explorer_go(path: str) -> bool:
+    """Show another folder in the File Explorer window that is in front."""
+    item = _explorer()
+    if not item:
+        return False
+    try:
+        item.Navigate(path)
+        return True
+    except Exception:
+        log.exception("File Explorer did not go to the folder")
+        return False
+
+
+def open_place(place: str) -> bool:
+    """Open a place that is not a real folder, such as This PC or the Gallery."""
+    if not WINDOWS:
+        return False
+    subprocess.Popen(["explorer.exe", place])
+    return True
 
 
 def resize_window(bigger: bool) -> str | None:

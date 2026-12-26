@@ -1,0 +1,143 @@
+"""Find and press the buttons, boxes and list items of a window by their names, the way a screen reader does.
+
+Everything stays on this computer: names that are read here are only compared with what the student said.
+"""
+
+import logging
+import re
+import threading
+import time
+
+from . import names, windows
+
+log = logging.getLogger(__name__)
+
+BUTTON, CHECK, COMBO, EDIT, LINK, ITEM, MENU_ITEM, TAB, TREE_ITEM, TEXT, DATA_ITEM = (
+    50000, 50002, 50003, 50004, 50005, 50007, 50011, 50019, 50024, 50020, 50029,
+)  # fmt: skip
+_NAME, _KIND, _INVOKE, _VALUE, _SELECT, _DEFAULT = 30005, 30003, 10000, 10002, 10010, 10018
+_here = threading.local()
+
+
+def _automation():
+    if not hasattr(_here, "uia"):
+        import comtypes
+        import comtypes.client
+
+        comtypes.CoInitialize()
+        module = comtypes.client.GetModule("UIAutomationCore.dll")
+        _here.module = module
+        _here.uia = comtypes.client.CreateObject("{ff48dba4-60ef-4201-aa87-54103eef594e}", interface=module.IUIAutomation)
+    return _here.uia
+
+
+class Control:
+    """One button, box or list item on the screen."""
+
+    def __init__(self, element):
+        self.element = element
+        self.name = (element.CachedName or "").strip()
+        self.kind = element.CachedControlType
+        box = element.CachedBoundingRectangle
+        self.box = (box.left, box.top, box.right, box.bottom)
+        self.id = element.CachedAutomationId or ""
+        self.shown = not element.CachedIsOffscreen and box.right > box.left and box.bottom > box.top
+
+    def focus(self) -> None:
+        self.element.SetFocus()
+
+    @property
+    def text(self) -> str:
+        """What is written in a box right now."""
+        pattern = self._pattern(_VALUE, "Value")
+        return (pattern.CurrentValue or "") if pattern else ""
+
+    def put(self, text: str) -> None:
+        """Fill in a search box without using the keyboard."""
+        self._pattern(_VALUE, "Value").SetValue(text)
+
+    def default(self) -> None:
+        """What a click would do, without moving the mouse."""
+        self._pattern(_DEFAULT, "LegacyIAccessible").DoDefaultAction()
+
+    def _pattern(self, number: int, name: str):
+        pattern = self.element.GetCurrentPattern(number)
+        return pattern.QueryInterface(getattr(_here.module, f"IUIAutomation{name}Pattern")) if pattern else None
+
+    def press(self) -> bool:
+        """Press it without moving the mouse. A few programs only listen to a real click."""
+        if self.kind in (BUTTON, LINK, MENU_ITEM) and (pattern := self._pattern(_INVOKE, "Invoke")):
+            pattern.Invoke()
+            return True
+        if self.kind in (TAB, ITEM, TREE_ITEM) and (pattern := self._pattern(_SELECT, "SelectionItem")):
+            pattern.Select()
+            return True
+        return self.click()
+
+    def click(self) -> bool:
+        box = self.element.CurrentBoundingRectangle
+        if box.right <= box.left or box.bottom <= box.top:
+            return False
+        windows.click((box.left + box.right) // 2, (box.top + box.bottom) // 2)
+        return True
+
+
+def controls(handle, *kinds: int) -> list[Control]:
+    """The controls of these kinds in a window, in the order in which they are read."""
+    if not windows.WINDOWS or not handle:
+        return []
+    try:
+        uia = _automation()
+        wanted = uia.CreatePropertyCondition(_KIND, kinds[0])
+        for kind in kinds[1:]:
+            wanted = uia.CreateOrCondition(wanted, uia.CreatePropertyCondition(_KIND, kind))
+        keep = uia.CreateCacheRequest()
+        for number in (_NAME, _KIND, 30001, 30011, 30022):  # with the place, the id, and whether it is off the screen
+            keep.AddProperty(number)
+        found = uia.ElementFromHandle(handle).FindAllBuildCache(4, wanted, keep)
+        return [Control(found.GetElement(at)) for at in range(found.Length)]
+    except Exception as error:  # COM reports a window that just closed in many ways
+        log.warning("Could not read the window: %s", type(error).__name__)
+        return []
+
+
+def control(handle, name: str, *kinds: int, seconds: float = 0) -> Control | None:
+    """The first control whose name fits a pattern. Can wait for it to appear."""
+    stop = time.monotonic() + seconds
+    while True:
+        if found := next((one for one in controls(handle, *kinds) if re.search(name, one.name, re.I)), None):
+            return found
+        if time.monotonic() >= stop:
+            return None
+        time.sleep(0.2)
+
+
+def named(handle, said: str, *kinds: int, least: float = 0.9) -> Control | None:
+    """The button, link or item whose name fits what was said best. Only what is on the screen counts."""
+    found = [one for one in controls(handle, *(kinds or (BUTTON, LINK, ITEM, TAB, MENU_ITEM, TREE_ITEM, CHECK))) if one.shown and 0 < len(one.name) < 160]
+    ranked, _ = names.best(said, found, lambda one: one.name, least)
+    return ranked[0] if ranked else None
+
+
+def fill(box: Control, text: str, handle, enter: bool = False) -> bool:
+    """Put text in a search box, in place of what was there."""
+    if not windows.bring_forward(handle):
+        return False
+    try:
+        box.focus()
+        time.sleep(0.15)
+        box.put(text)
+        time.sleep(0.1)
+        done = box.text == text
+    except Exception as error:  # some boxes only take the keyboard
+        log.info("Typing instead: %s", type(error).__name__)
+        done = False
+    if not done:
+        if windows.foreground() != handle:
+            return False
+        windows.press("ctrl", "a")
+        if not windows.paste(text):
+            return False
+    if enter:
+        windows.press("enter")
+    return True

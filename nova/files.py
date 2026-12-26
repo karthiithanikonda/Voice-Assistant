@@ -14,6 +14,7 @@ from collections import Counter
 from datetime import datetime
 from pathlib import Path
 
+from . import names
 from .store import Store, now
 
 GROUPS = {
@@ -118,7 +119,7 @@ def _score(wanted: str, name: str) -> float:
     words = wanted.split()
     if words and all(re.search(rf"\b{re.escape(word)}", name) for word in words):
         return 0.9 - min(len(name) - len(wanted), 60) / 400
-    return difflib.SequenceMatcher(None, wanted, name).ratio() * 0.9
+    return max(difflib.SequenceMatcher(None, wanted, name).ratio() * 0.9, names.score(wanted, name) * 0.9)
 
 
 def find(name: str, folders: bool, only: set[str] | None = None, count: int = 8) -> list[Path]:
@@ -138,6 +139,36 @@ def find(name: str, folders: bool, only: set[str] | None = None, count: int = 8)
     return [Path(path) for _, path in ranked[:count]]
 
 
+def fits(name: str, path: Path) -> float:
+    return max(_score(name, path.stem), _score(name, path.name))
+
+
+def inside(folder: Path, name: str, seconds: float = 2) -> list[tuple[float, Path]]:
+    """What fits a spoken name in an open folder, best first. Deeper folders only count when the folder itself has nothing."""
+    direct, deeper = [], []
+    for entry in _walk([folder], seconds=seconds, depth=4):
+        path = Path(entry.path)
+        score = fits(name, path)
+        if score >= 0.72:
+            (direct if path.parent == folder else deeper).append((score, path))
+    return sorted(direct or deeper, key=lambda item: (-item[0], len(str(item[1]))))[:8]
+
+
+def plan_topic(folder: Path, topic: str, target: str = "") -> dict:
+    """Work out which loose files in a folder are about something, to put them in one folder."""
+    folder = allowed(folder)
+    whole = plan(folder, "type")  # refuses coding projects and the user folder itself
+    words = names.simple(topic).split()
+    wanted = [" ".join(words[:size]) for size in range(len(words), min(len(words), 2) - 1, -1)]  # "deep fake detection" is also "deep fake"
+    fitting = [name for name in os.listdir(folder) if (folder / name).is_dir() and _score(topic, name) >= 0.85]
+    group, taken, moves = target or (fitting[0] if fitting else topic.title()), set(), []
+    group = re.sub(r'[<>:"/\\|?*\x00-\x1f]', "", group).strip(" .")[:80] or "Files"
+    for move in whole["moves"]:
+        if any(names.score(part, Path(move["name"]).stem) >= 0.88 for part in wanted):
+            moves.append({"name": move["name"], "from": move["from"], "to": str(_free_name(folder / group / move["name"], taken)), "group": group})
+    return {"folder": str(folder), "name": folder.name, "by": "topic", "moves": moves, "skipped": 0, "groups": {group: len(moves)} if moves else {}}
+
+
 def newest(folder: Path) -> Path | None:
     """The file that arrived last."""
     found = [entry for entry in os.scandir(folder) if entry.is_file() and not _hidden(entry) and os.path.splitext(entry.name)[1].lower() not in SKIP]
@@ -152,9 +183,12 @@ def folder_named(name: str) -> Path | None:
     return matches[0] if matches else None
 
 
-def show(path: Path) -> None:
-    """Open a folder, or a file in its own program. Programs are shown in their folder instead of being run."""
-    path = allowed(path)
+def show(path: Path, on_screen: bool = False) -> None:
+    """Open a folder, or a file in its own program. Programs are shown in their folder instead of being run.
+
+    `on_screen` is for something in a folder that the student has open, which can be on another drive.
+    """
+    path = Path(path) if on_screen else allowed(path)
     if not path.exists():
         raise FileProblem("That file or folder is not there any more.")
     if sys.platform != "win32":

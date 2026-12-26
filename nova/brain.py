@@ -17,15 +17,17 @@ from urllib.parse import quote, urlencode
 from . import ai, clock, files, knowledge, maths, web, windows
 from .daily import RULES as DAILY_RULES
 from .daily import Daily
+from .inside import ONLY_IN_CHAT, Inside
+from .inside import RULES as INSIDE_RULES
 from .programs import CODE, Programs
 from .programs import RULES as PROGRAM_RULES
 from .store import Store, now
 from .text import Reply, digits, plain, strip_wake, tidy
 
 log = logging.getLogger("nova.brain")
-VERBS = r"(?:open|close|play|search|set|remind|add|take|show|mute|unmute|increase|decrease|create|make|arrange|start|launch|visit|go to|turn|google|tell|minimi[sz]e|maximi[sz]e|lock|pause|type|write|press|scroll|switch|read|translate|send|refresh|copy|paste|give|brief)"
+VERBS = r"(?:open|close|play|search|set|remind|add|take|show|mute|unmute|increase|decrease|create|make|arrange|start|launch|visit|go to|turn|google|tell|minimi[sz]e|maximi[sz]e|lock|pause|type|write|press|scroll|switch|read|translate|send|refresh|copy|paste|give|brief|message|click|find|show|tap)"
 # What follows these words belongs to them, even when it contains "and open".
-WRITES = r"(?:type|write|send|compose|translate|email)"
+WRITES = r"(?:type|write|send|compose|translate|email|message)"
 YES = r"yes|yeah|yep|yes please|sure|confirm|do it|go ahead|okay do it|ok do it|yes do it|haan|avunu"
 NO = r"no|nope|cancel|cancel it|stop|don't|do not|don't do it|never mind|nevermind|leave it"
 BYE = r"(?:exit|quit|goodbye|good bye|bye|bye bye)"
@@ -84,7 +86,9 @@ NO_WINDOW = "Click the window you want first. Then tell me from the circle at th
 GONE = "I could not do that. It only works on Windows."
 
 
-class Brain(Daily, Programs):
+class Brain(Inside, Daily, Programs):
+    marks = MARKS
+
     def __init__(self, store: Store, notify: Callable[[dict], None] = lambda event: None):
         self.store = store
         self.notify = notify  # tells the page and the bar about changes
@@ -97,7 +101,11 @@ class Brain(Daily, Programs):
         self._music = False  # whether something was playing while the last command was said
         self._writing: dict | None = None  # the window that gets what is said, and the length of what was written last
         self._opened = (0.0, "", set())  # when an app or website was opened, its name, and the windows there were before
-        self._rules = [(re.compile(pattern, re.I), getattr(self, name)) for pattern, name in PROGRAM_RULES + DAILY_RULES + RULES]
+        self._was: tuple[float, dict] | None = None  # the window that was in front last
+        self._options: tuple[float, list[str], Callable[[str], Reply]] | None = None  # names to choose from, and what to do with the one that is chosen
+        self._chat: tuple[float, str] | None = None  # the person whose chat was opened last
+        self._message_to: tuple[float, str] | None = None  # who gets the next sentence, after "what shall I write?"
+        self._rules = [(re.compile(pattern, re.I), getattr(self, name)) for pattern, name in PROGRAM_RULES + INSIDE_RULES + DAILY_RULES + RULES]
 
     # Entry point
 
@@ -114,8 +122,10 @@ class Brain(Daily, Programs):
         except Exception:
             log.exception("Command failed: %s", said)
             reply = Reply("Something went wrong with that. Please try again or say it in another way.", kind="error", ok=False)
-        self.store.remember("user", said)
-        self.store.remember("nova", reply.show or reply.say)
+        # Names and messages of other people are not kept, and so they never reach Gemini.
+        private = reply.data.get("private")
+        self.store.remember("user", "(a message in WhatsApp)" if private else said)
+        self.store.remember("nova", "Done in WhatsApp." if private else reply.show or reply.say)
         return reply
 
     def choose(self, choices: list[str], music: bool = False, speaking: str = "", name_only: bool = False) -> str | None:
@@ -140,12 +150,16 @@ class Brain(Daily, Programs):
         for _, _, text in heard:
             if re.fullmatch(f"{YES}|{NO}", text, re.I) and waiting:
                 return text
+        if choice := next((text for _, _, text in heard if self.picks(text) is not None), None):
+            return choice
         if re.fullmatch(r"stop|stop it|stop that|enough", first, re.I):
             return "pause the song" if music else "stop"
         if re.fullmatch(f"{YES}|{NO}", first, re.I) and not first_called:
             return None
         if re.fullmatch(BYE, first, re.I) and not first_called:
             return "stop listening"  # "bye" can be the end of a phone call
+        if self._message_to and time.monotonic() < self._message_to[0] and not music and not name_only and not re.fullmatch(rf"{YES}|{NO}", first, re.I):
+            return f"write to them: {first}"
         for called, _, text in heard:
             if called or not name_only and self.knows(text):
                 return text or "hello"
@@ -153,6 +167,8 @@ class Brain(Daily, Programs):
             return None
         if re.match(ASKS, first, re.I) and len(first.split()) > (1 if re.match("define|explain|describe", first, re.I) else 2) or re.match(VERBS + r"\b", first, re.I) and len(first.split()) > 1:
             return first
+        if self._just_name(first):
+            return f"open {first} chat"
         # Telugu and Hindi are understood by Gemini.
         return first if ai.ready(self.store) and re.search(r"[^\x00-\u024F]", first) else None
 
@@ -174,11 +190,20 @@ class Brain(Daily, Programs):
                     return text
         return f"dictate: {choices[0]}"
 
+    def _just_name(self, text: str) -> bool:
+        """Right after 'open WhatsApp', a name alone is the person to open."""
+        when, name = self._last
+        if "whatsapp" not in name.lower() or time.monotonic() - when > 45 or not re.fullmatch(r"[^\W\d_]{3,}(?: [^\W\d_]+){0,2}", text):
+            return False
+        return not re.match(r"(?:hello|okay|thanks?|thank|the|and|but|what|this|that|yes|you|please|wait|now)\b", text, re.I) and self._chatting()
+
     def knows(self, text: str) -> bool:
         """Whether this is a command. Carries nothing out."""
         text = self._split(text)[0]
         for pattern, action in self._rules:
             if action.__name__ != "coding" and pattern.fullmatch(text):
+                if action.__name__ in ONLY_IN_CHAT and not self._chatting():
+                    continue
                 if action.__name__ == "quiz_answer":
                     return bool(self._question_asked)
                 return action.__name__ != "small_talk" or bool(re.match(r"(?:hello |hi )?how are you|thank", text, re.I))
@@ -191,9 +216,18 @@ class Brain(Daily, Programs):
     def _run(self, text: str, said: str, history: list[dict], from_ai: bool = False) -> Reply:
         if reply := self._confirmation(text):
             return reply
+        if self._options and (reply := self.picked(text)):
+            return reply
+        to, self._message_to = self._message_to, None
+        if to and time.monotonic() < to[0] + 60 and (words := re.fullmatch(r"write to them: (.+)", text, re.I)):
+            return self._write_to(to[1], words[1])
         parts = self._split(text)
         if len(parts) > 1:
-            replies = [self._one(part) or Reply(f"I did not understand: {part}.", ok=False) for part in parts]
+            replies = []
+            for part in parts:
+                replies.append(self._one(part) or Reply(f"I did not understand: {part}.", ok=False))
+                if replies[-1].kind in ("confirm", "choose", "ask"):
+                    break  # the rest waits for an answer
             return Reply(
                 " ".join(reply.say for reply in replies), "\n\n".join(reply.show or reply.say for reply in replies),
                 replies[-1].kind, replies[-1].data, all(reply.ok for reply in replies),
@@ -240,6 +274,8 @@ class Brain(Daily, Programs):
         if re.match(WRITES + r"\b", text, re.I) or re.fullmatch(CODE, text, re.I):
             return [text]
         text = self._without_false_start(text)
+        if chat := re.fullmatch(r"(open|launch|start)(?: the| my)? (whats ?app)(?: app)?,? (?:and (?:then )?|then )?((?:send|message|search|find|open|go to|type|tell|click)\b.+)", text, re.I):
+            return [f"open {chat[2]}", re.sub(r"^(send(?: an?| the)?) (message|msg)", r"\1 \2", chat[3])]
         if last := re.search(rf"\s*(?:,|\band then\b|\bthen\b|\band\b)\s+(?={WRITES}\b)", text, re.I):
             return [*self._split(text[: last.start()]), text[last.end() :]]
         parts = re.split(rf"\s*(?:,|\band then\b|\band also\b|\bthen\b|\band\b)\s+(?={VERBS}\b)", text, flags=re.I)[:4]
@@ -693,6 +729,9 @@ class Brain(Daily, Programs):
         if match_from := re.fullmatch(r"(?:the |a |an |some |any )?(?P<kind>songs?|music|videos?) (?:from|of|by) (?:the )?(?:movie |film )?(?P<name>.+)", words, re.I):
             words = f"{match_from['name']} {match_from['kind']}"
         query = re.sub(r"^(?:the |a |an |some )?(?:songs?|music|video|videos)(?: of| by| from)? |^(?:the|some) ", "", words, flags=re.I).strip()
+        if self._played[0] and self._site_here() == "youtube" and re.match(r"(?:the |a |an )*(?:(?:new|latest|next|first|last|full|old|best|funny|recent) )*(?:episodes?|part|season|videos?|movie|trailer|cartoon)\b", words, re.I):
+            # "Search Doraemon", then "play the new episode": it is still about Doraemon.
+            query = f"{self._played[0]} {re.sub(r' (?:in )?any (?:language|one)$|^(?:the|a|an) ', '', words, flags=re.I)}"
         if re.fullmatch(r"(?:a |some |the )?(?:songs?|music|something)", words, re.I):
             query = "latest hit songs"
         if site != "youtube" and site in web.SEARCH:
@@ -769,16 +808,16 @@ class Brain(Daily, Programs):
             return Reply(f"{planned['name']} is already tidy. It has no loose files to arrange.")
         rows = "\n".join(f"| {group} | {count} |" for group, count in planned["groups"].items())
 
-        def run() -> Reply:
-            result = files.arrange(self.store, planned)
-            self.notify({"type": "files"})
-            missed = f" {len(result['failed'])} could not be moved, probably because they are open." if result["failed"] else ""
-            return Reply(f"Done. I moved {result['moved']} files in {result['name']}.{missed} Say undo to put them back.", kind="arranged", data={"folder": result["folder"]})
-
         return self.ask_first(
-            f"I would move {total} file{'s' if total > 1 else ''} in {planned['name']} by {planned['by']} into {len(planned['groups'])} folders. Nothing is deleted. Shall I?", run,
+            f"I would move {total} file{'s' if total > 1 else ''} in {planned['name']} by {planned['by']} into {len(planned['groups'])} folders. Nothing is deleted. Shall I?", lambda: self._arranged(planned),
             f"In **{planned['name']}** I would move {total} files into these folders. Nothing is deleted, and you can undo it.\n\n| Folder | Files |\n|---|---|\n{rows}\n\nShall I do it?",
         )  # fmt: skip
+
+    def _arranged(self, planned: dict) -> Reply:
+        result = files.arrange(self.store, planned)
+        self.notify({"type": "files"})
+        missed = f" {len(result['failed'])} could not be moved, probably because they are open." if result["failed"] else ""
+        return Reply(f"Done. I moved {result['moved']} files in {result['name']}.{missed} Say undo to put them back.", kind="arranged", data={"folder": result["folder"]})
 
     def undo(self, match) -> Reply:
         result = files.undo(self.store)
@@ -961,6 +1000,10 @@ class Brain(Daily, Programs):
         self._just_opened()
         done = windows.write(match["what"])
         return Reply("Typed." if done else NO_WINDOW, f"Typed in **{done}**." if done else "", kind="typed", ok=bool(done))
+
+    @staticmethod
+    def is_shortcut(text: str) -> bool:
+        return any(re.fullmatch(pattern, text, re.I) for pattern, _, _ in SHORTCUTS)
 
     def shortcut(self, match) -> Reply | None:
         text = match[0].lower()
