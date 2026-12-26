@@ -70,7 +70,7 @@ RULES = [
     (r"(?:open|show)(?: the| my)? (?P<what>file explorer|files|my computer|this pc)", "open"),
     (r"(?:open|show)(?: me)?(?: the| my)? (?P<what>[a-z] drive)|(?:open|show)(?: me)? my (?:pc|computer)", "drive"),
     (r"(?:open notepad and )?(?:write|make|type|prepare)(?: me)? (?:an? |the |my )?(?:leave |sick |permission |formal )*(?:letter|application)(?: to (?:my |the )?(?P<to>.+?))?(?: (?:for|about|regarding|asking for) (?P<what>.+))?(?: in notepad)?", "letter"),
-    (r"(?:show me|find me|find|search for|i want to see)(?: some| the)? (?P<what>.+ videos?)", "play"),
+    (r"(?:show me|i want to see)(?: some| the)? (?P<what>.+ videos?)", "play"),
     (r"(?:full|maximum|max) (?:volume|sound)|(?:volume|sound) (?:to )?(?:full|max|maximum)", "full_volume"),
     (r"make (?:it|the screen) (?:a bit |a little )?(?:brighter|darker|dimmer)|(?:brighter|dimmer|darker)", "brightness"),
     (r"i(?: am|'m) bored", "suggest_movie"),
