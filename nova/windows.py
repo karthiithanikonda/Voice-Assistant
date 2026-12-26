@@ -399,14 +399,31 @@ def _clipboard(text: str | None = None) -> str | None:
         user32.CloseClipboard()
 
 
+_borrowed: dict = {}  # the text that was on the clipboard before we used it
+
+
 def _paste(text: str) -> bool:
-    """Put text in the front window at once, and give the clipboard its old text back."""
-    before = _clipboard()
+    """Put text in the front window at once. The clipboard gets its old text back a little later, because some programs read it late."""
+    if _borrowed.get("number") == user32.GetClipboardSequenceNumber():
+        _borrowed["timer"].cancel()
+        before = _borrowed["text"]
+    else:
+        before = _clipboard()
     if before is None or _clipboard(text.replace("\n", "\r\n")) is None:
         return False
+    number = user32.GetClipboardSequenceNumber()
+    time.sleep(0.05)
     press("ctrl", "v")
-    time.sleep(0.35)
-    _clipboard(before)
+    time.sleep(0.3)
+
+    def give_back() -> None:
+        if user32.GetClipboardSequenceNumber() == number:  # nobody copied anything else
+            _clipboard(before)
+
+    timer = threading.Timer(2.5, give_back)
+    timer.daemon = True
+    _borrowed.update(number=number, text=before, timer=timer)
+    timer.start()
     return True
 
 
