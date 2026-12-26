@@ -1,5 +1,6 @@
-// Listening and speaking with the browser's own voice features.
-import { state, toast } from './core.js';
+// Listening and speaking. The bar does both when it runs, because a browser page stops hearing when it is not in front.
+// Without the bar the page uses the browser's own voice features.
+import { api, attempt, state, toast } from './core.js';
 
 const Recognition = window.SpeechRecognition || window.webkitSpeechRecognition;
 const PROBLEMS = {
@@ -33,8 +34,27 @@ export const voice = new class extends EventTarget {
 
   get able() { return Boolean(Recognition); }
 
+  /** The bar listens and speaks for the page. */
+  get shared() { return Boolean(state.settings.ears); }
+
+  /** What the bar is doing, from the live connection. */
+  follow({ on, state: now }) {
+    state.settings.listening = on;
+    this.set(now === 'ready' ? 'listening' : now);
+    this.dispatchEvent(new Event('state'));
+  }
+
+  /** One click starts a conversation, the next one pauses it. */
+  toggle() {
+    if (this.shared) attempt(() => api('voice', 'POST', {}));
+    else if (this.state === 'listening') this.stop();
+    else if (this.state === 'speaking') this.hush();
+    else this.listen();
+  }
+
   /** Listen for one sentence. In wake mode only a sentence that starts with the assistant's name counts. */
   listen(wake = false) {
+    if (this.shared) return attempt(() => api('voice', 'POST', { on: true }));
     if (!Recognition) return toast('This browser cannot listen. Please open the page in Chrome or Edge.');
     if (this.#recognition) {
       if (!this.#wake || wake) return;
@@ -94,7 +114,7 @@ export const voice = new class extends EventTarget {
 
   /** While hands-free is on, keep waiting for the assistant's name. */
   waitForName() {
-    if (state.settings.hands_free && Recognition && !this.#blocked && this.state === 'idle' && !this.#recognition && document.visibilityState === 'visible') this.listen(true);
+    if (!this.shared && state.settings.hands_free && Recognition && !this.#blocked && this.state === 'idle' && !this.#recognition && document.visibilityState === 'visible') this.listen(true);
   }
 
   stop() {
@@ -103,6 +123,7 @@ export const voice = new class extends EventTarget {
 
   /** Give the microphone up at once, for example when the bar takes over. */
   release() {
+    if (this.shared) return;
     const recognition = this.#recognition;
     this.#recognition = null;
     recognition?.abort();
@@ -137,6 +158,7 @@ export const voice = new class extends EventTarget {
   }
 
   say(text, then) {
+    if (this.shared) return; // the bar speaks
     speechSynthesis.cancel();
     if (!text || !state.settings.speak) {
       this.set('idle');
@@ -167,6 +189,7 @@ export const voice = new class extends EventTarget {
   }
 
   hush() {
+    if (this.shared) return void (this.state === 'speaking' && attempt(() => api('voice', 'POST', { quiet: true })));
     speechSynthesis.cancel();
     if (this.state === 'speaking') this.set('idle');
   }

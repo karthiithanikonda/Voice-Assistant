@@ -29,6 +29,8 @@ GROUPS = {
     "Code": "py ipynb js mjs ts jsx tsx html css json java c cpp h cs php rb go rs sql sh xml yaml yml",
 }
 TYPE_OF = {"." + ending: group for group, endings in GROUPS.items() for ending in endings.split()}
+# First words that many files share although they have nothing to do with each other.
+COMMON = set("img image images dsc vid video whatsapp screenshot screen document doc scan file new copy final untitled the and photo picture download".split())
 VIDEO = {ending for ending, group in TYPE_OF.items() if group == "Videos"}
 # Shortcuts, half-finished downloads and system files stay where they are.
 SKIP = {".lnk", ".url", ".ini", ".tmp", ".crdownload", ".part", ".partial", ".download", ".sys"}
@@ -136,6 +138,12 @@ def find(name: str, folders: bool, only: set[str] | None = None, count: int = 8)
     return [Path(path) for _, path in ranked[:count]]
 
 
+def newest(folder: Path) -> Path | None:
+    """The file that arrived last."""
+    found = [entry for entry in os.scandir(folder) if entry.is_file() and not _hidden(entry) and os.path.splitext(entry.name)[1].lower() not in SKIP]
+    return Path(max(found, key=lambda entry: entry.stat().st_mtime).path) if found else None
+
+
 def folder_named(name: str) -> Path | None:
     if place := known(name):
         return place
@@ -195,8 +203,26 @@ def _free_name(target: Path, taken: set[Path]) -> Path:
     return choice
 
 
+def _name_words(name: str) -> list[str]:
+    """'Physics_Unit-2 notes (1)' as physics, unit, notes. Numbers and dates say nothing about the topic."""
+    return [word for word in re.findall(r"[^\W\d_]+", re.sub(r"(?<=[a-z])(?=[A-Z])", " ", name).lower()) if len(word) > 2]
+
+
+def group_by_name(names: list[str], folders: list[str]) -> dict[str, str]:
+    """Files go to the folder that has their name, or to a new one when several names start alike. The rest go by type."""
+    words = {name: _name_words(os.path.splitext(name)[0]) for name in names}
+    ready = {folder: set(_name_words(folder)) for folder in folders if folder not in GROUPS and folder != "Other files" and _name_words(folder)}
+    starts = Counter(tuple(found[:size]) for found in words.values() for size in (1, 2) if len(found) >= size)
+    result = {}
+    for name, found in words.items():
+        fitting = [folder for folder, wanted in ready.items() if wanted <= set(found)]
+        shared = next((found[:size] for size in (2, 1) if len(found) >= size and starts[tuple(found[:size])] > 1 and found[0] not in COMMON), None)
+        result[name] = max(fitting, key=lambda folder: len(ready[folder])) if fitting else " ".join(shared).title() if shared else group_of(name)
+    return result
+
+
 def plan(folder: Path, by: str = "type") -> dict:
-    """Work out where each loose file would go. Nothing is changed."""
+    """Work out where each loose file would go, by type, name or date. Nothing is changed."""
     folder = allowed(folder)
     if not folder.is_dir():
         raise FileProblem("That folder is not there.")
@@ -207,7 +233,9 @@ def plan(folder: Path, by: str = "type") -> dict:
     if project and folder not in [place.resolve() for key in KNOWN if (place := known(key))]:
         raise FileProblem("That folder looks like a coding project, and moving its files would break it. I left it as it is.")
     moves, taken, skipped = [], set(), 0
-    for entry in sorted(os.scandir(folder), key=lambda e: e.name.lower()):
+    entries = sorted(os.scandir(folder), key=lambda e: e.name.lower())
+    by_name = group_by_name([entry.name for entry in entries if entry.is_file()], [entry.name for entry in entries if entry.is_dir()]) if by == "name" else {}
+    for entry in entries:
         if not entry.is_file(follow_symlinks=False):
             continue
         if _hidden(entry) or os.path.splitext(entry.name)[1].lower() in SKIP:
@@ -216,7 +244,7 @@ def plan(folder: Path, by: str = "type") -> dict:
         if by == "date":
             group = datetime.fromtimestamp(entry.stat().st_mtime).strftime("%Y-%m")
         else:
-            group = group_of(entry.name)
+            group = by_name.get(entry.name) or group_of(entry.name)
         target = _free_name(folder / group / entry.name, taken)
         moves.append({"name": entry.name, "from": entry.path, "to": str(target), "group": group})
     return {

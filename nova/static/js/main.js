@@ -2,7 +2,7 @@
 import { api, attempt, el, socketAddress, state, toast } from './core.js';
 import { voice } from './voice.js';
 import { dial } from './dial.js';
-import { command, talk } from './talk.js';
+import { command, exchange, talk } from './talk.js';
 import { movies } from './movies.js';
 import { folders } from './folders.js';
 import { maths } from './maths.js';
@@ -29,7 +29,8 @@ function applySettings(saved) {
   state.settings = saved;
   document.documentElement.dataset.theme = saved.theme;
   localStorage.setItem('nova-theme', saved.theme);
-  if (saved.hands_free) voice.waitForName();
+  if (voice.shared) voice.follow({ on: saved.listening, state: saved.listening ? 'ready' : 'idle' });
+  else if (saved.hands_free) voice.waitForName();
   else if (voice.state === 'idle') voice.release();
 }
 
@@ -40,11 +41,12 @@ function connect() {
   document.addEventListener('visibilitychange', tell);
   socket.onmessage = async message => {
     const event = JSON.parse(message.data);
-    if (event.type === 'listen') voice.listen();
+    if (event.type === 'voice') voice.follow(event);
+    if (event.type === 'exchange') exchange(event);
     if (event.type === 'settings') applySettings(await api('settings'));
     if (event.type === 'reminder') {
       toast(event.text);
-      if (document.visibilityState === 'visible' || state.settings.bar_mode === 'off') voice.say(event.text);
+      if (!voice.shared && document.visibilityState === 'visible' || state.settings.bar_mode === 'off') voice.say(event.text);
     }
     dispatchEvent(new CustomEvent('nova', { detail: event }));
   };
@@ -67,13 +69,13 @@ async function retry() {
 voice.addEventListener('command', event => command(event.detail));
 voice.addEventListener('nothing', () => page === '' || toast('I did not hear you. Click the circle and try again.'));
 document.addEventListener('visibilitychange', () => document.visibilityState === 'visible' ? voice.waitForName() : voice.release());
-miniMic.addEventListener('click', () => voice.state === 'listening' ? voice.stop() : voice.listen());
+miniMic.addEventListener('click', () => voice.toggle());
 dial(miniMic.querySelector('canvas'));
 addEventListener('keydown', event => {
   if (event.key === 'Escape') { voice.release(); voice.hush(); }
   if (event.code === 'Space' && !event.repeat && !event.ctrlKey && !event.altKey && (event.target === document.body || event.target === view)) {
     event.preventDefault();
-    voice.state === 'listening' ? voice.stop() : voice.listen();
+    voice.toggle();
   }
 });
 addEventListener('hashchange', show);

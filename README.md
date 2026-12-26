@@ -8,32 +8,46 @@ A voice assistant for students, for Windows laptops. Talk to it in the browser, 
 2. Double-click `start.bat`. The first start installs everything and takes a few minutes.
 3. The page opens at <http://127.0.0.1:8020>. Use Chrome or Edge, click the circle and allow the microphone.
 
-Close the page whenever you like: the blue circle stays at the top of the screen. Click it and speak. It opens into a bar with the answer and becomes a circle again. You can drag it. To stop everything, say "goodbye" or right-click the circle and choose **Quit**.
+Close the page whenever you like: the blue circle stays at the top of the screen. **Click it once and it keeps listening**, also while YouTube, Notepad or any other program is in front. Just say one command after the other.
+
+| Circle | Meaning |
+|---|---|
+| Grey with a line through it | The microphone is off |
+| Blue | Listening |
+| Red | It hears you |
+| Violet | Thinking |
+| Green | Speaking |
+
+Click it again, or say "stop listening", to pause. To stop everything, say "close Nova" or right-click the circle and choose **Quit**. You can drag the circle.
+
+While a song or video plays, start with the name: "Nova, pause". The sound of the song gets lower while you speak. In a noisy room, turn on **Answer only to its name** in Settings.
 
 ## What you can say
 
 | To do | Say |
 |---|---|
 | Websites | open YouTube · open bbc dot com · search Amazon for shoes · google how to make tea |
+| One after the other | open YouTube, then: play the Mahesh Babu song, then: next song · open Amazon and search for shoes |
+| Write what I say | open Notepad, then speak: "my name is Asha full stop new line" · delete that · save the file · stop typing |
 | Close | close YouTube · close this tab · close Notepad · close all websites |
 | Apps | open Notepad and calculator · open VS Code · open WhatsApp |
 | Songs | play Naatu Naatu · next song · pause · volume up · set volume to 40 |
 | Movies | play movie Interstellar · watch Leo movie on Netflix · play the trailer of RRR · suggest a comedy movie |
-| Folders | open downloads · arrange downloads by type · undo · create a folder called Maths in documents · find file notes |
+| Folders | open downloads · arrange my files by type · arrange downloads by name · undo · create a folder called Maths in documents · find file notes |
 | Maths | solve x squared minus 5x plus 6 equals 0 · derivative of sin x · plot x cubed · EMI on 500000 at 9 percent for 5 years |
 | Coding | what is flexbox · explain closures · difference between let and const |
 | Planning | remind me to study at 6 pm · set a timer for 10 minutes · add buy a notebook to my tasks · take a note |
-| Work in any program | type hello · scroll down · new tab · go back · refresh the page · save the file · switch to Chrome · maximise the window |
+| Work in any program | type hello · scroll down · new tab · go back · refresh the page · save the file · switch to Chrome · maximise the window · move the window to the left · print this page · open a private window |
 | Messages | write an email about leave · send a WhatsApp message saying I am late · translate good morning to Telugu |
 | News and the day | brief me · what is the news · news about cricket · how is my laptop |
-| Laptop | battery · take a screenshot · show desktop · lock the computer · shut down the computer |
+| Laptop | battery · take a screenshot · open the latest download · show desktop · lock the computer · shut down the computer |
 | Questions | who is A P J Abdul Kalam · weather in Guntur · time in London · how many days until Republic Day |
 
-Two commands can be joined: "open downloads and then play Despacito". Press **Ctrl+Alt+V** in any program to speak to the bar.
+Two commands can be joined: "open downloads and then play Despacito". Press **Ctrl+Alt+V** in any program to start or pause listening. Without a folder name, "arrange my files" arranges the folder that is open in File Explorer, or Downloads.
 
 ## Pages
 
-- **Talk**: the voice ring and the conversation
+- **Talk**: the voice circle and the conversation
 - **Movies**: films on the computer, where to watch others, and ideas
 - **Folders**: look through folders and arrange them, with a plan first and an undo
 - **Maths**: sums, equations, calculus, statistics, matrices, interest, units and graphs
@@ -52,8 +66,9 @@ Commands, maths and basic coding answers need no key. With a free key from [Goog
 - Files are never deleted or overwritten. An arrangement can be undone.
 - The server only answers this computer, and only its own page.
 - Tasks, notes, settings and the conversation stay on this computer, in `%LOCALAPPDATA%\NovaAssistant`. The Gemini key is locked with your Windows account.
-- Speech is turned into text by the browser's speech service on the page, and by Google in the bar. Questions go to Wikipedia, DuckDuckGo or Gemini, weather requests to Open-Meteo, and news requests to Google News.
-- Hands-free listening is off until you turn it on.
+- While the circle is on, what the microphone hears is sent to Google's speech service to become text. The sound is not saved. Questions go to Wikipedia, DuckDuckGo or Gemini, weather requests to Open-Meteo, and news requests to Google News.
+- The microphone is off until you click the circle, unless you choose **Listen from the start** in Settings.
+- What you dictate is only typed into the window you started in. When another window is in front, nothing is typed.
 
 ## How it works
 

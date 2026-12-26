@@ -243,3 +243,163 @@ def test_small_things(brain):
     assert brain.handle("pick a random number between 5 and 5").say == "It is 5."
     assert "storage" in brain.handle("how is my laptop doing").say
     assert brain.handle("close nova application").kind == "exit"
+
+
+@pytest.fixture
+def site(monkeypatch):
+    """Lets a test say which web page is in front."""
+    page = {"title": ""}
+    monkeypatch.setattr("nova.windows.front_page", lambda: page["title"])
+    return page
+
+
+@pytest.fixture
+def played(monkeypatch):
+    """The videos that would have been played."""
+    found = []
+    monkeypatch.setattr("nova.web.open_later", lambda find, opens=None: found.append(find()))
+    monkeypatch.setattr("nova.web.youtube_video", lambda query, number=0: (query, number) if number else query)
+    return found
+
+
+MAHESH = "mahesh babu song"
+SONGS = [
+    ("play the Mahesh Babu song", MAHESH), ("Mahesh Babu song", MAHESH), ("play Mahesh Babu song", MAHESH), ("can you play Mahesh Babu song", MAHESH),
+    ("please play Mahesh Babu song on YouTube", MAHESH), ("play me a Mahesh Babu song", "a " + MAHESH), ("Mahesh Babu song play", MAHESH),
+    ("I want to listen to Mahesh Babu songs", MAHESH + "s"), ("put on Mahesh Babu songs", MAHESH + "s"), ("play some Mahesh Babu songs", MAHESH + "s"),
+    ("in YouTube play Mahesh Babu songs", MAHESH + "s"), ("play Mahesh Babu songs in YouTube", MAHESH + "s"), ("Nova play naatu naatu", "naatu naatu"),
+    ("open YouTube and play Mahesh Babu song", MAHESH), ("open YouTube play Mahesh Babu song", MAHESH), ("open YouTube and Mahesh Babu songs", MAHESH + "s"),
+    ("play songs of Mahesh Babu", "mahesh babu"), ("play a song", "latest hit songs"), ("play some music", "latest hit songs"), ("play music please", "latest hit songs"),
+    ("okay now play Mahesh Babu song", MAHESH), ("and then play Mahesh Babu song", MAHESH), ("Pushpa 2 trailer", "pushpa 2 official trailer"),
+]  # fmt: skip
+
+
+@pytest.mark.parametrize(("said", "query"), SONGS)
+def test_plays_songs_however_it_is_said(brain, did, played, site, said, query):
+    site["title"] = "YouTube - Google Chrome"
+    assert brain.choose([said]) is not None
+    assert brain.handle(said).ok
+    assert [video.lower().removeprefix("the ") for video in played] == [query]
+
+
+@pytest.mark.parametrize(
+    ("said", "address"),
+    [
+        ("open YouTube and search for physics lectures", "youtube.com/results?search_query=physics+lectures"),
+        ("open YouTube search physics lectures", "youtube.com/results?search_query=physics+lectures"),
+        ("open Amazon and search for shoes", "amazon.in/s?k=shoes"),
+        ("open Amazon and find shoes", "amazon.in/s?k=shoes"),
+        ("search for shoes in Amazon", "amazon.in/s?k=shoes"),
+        ("search shoes on Amazon", "amazon.in/s?k=shoes"),
+        ("on Amazon search for shoes", "amazon.in/s?k=shoes"),
+        ("I want to buy shoes", "amazon.in/s?k=shoes"),
+        ("open Google and search for exam tips", "google.com/search?q=exam+tips"),
+        ("open Wikipedia and search for black holes", "wikipedia.org/w/index.php?search=black+holes"),
+        ("take me to Amazon", "www.amazon.in"),
+        ("YouTube open", "www.youtube.com"),
+        ("YouTube", "www.youtube.com"),
+        ("I want to open YouTube", "www.youtube.com"),
+        ("could you please open YouTube for me", "www.youtube.com"),
+        ("open YouTube Nova", "www.youtube.com"),
+        ("let's open YouTube", "www.youtube.com"),
+    ],
+)
+def test_opens_and_searches_however_it_is_said(brain, did, said, address):
+    assert brain.choose([said]) is not None
+    assert brain.handle(said).ok
+    assert len(did) == 1 and address in did[0][1]
+
+
+def test_follows_up_on_the_page_that_is_open(brain, did, played, site):
+    brain.handle("open amazon")
+    site["title"] = "Online Shopping site in India - Amazon.in - Google Chrome"
+    brain.handle("search for shoes")
+    assert did[-1] == ("url", "https://www.amazon.in/s?k=shoes")
+    site["title"] = "YouTube - Google Chrome"
+    brain.handle("search for telugu lessons")
+    assert "youtube.com/results" in did[-1][1]
+    brain.handle("play the first one")
+    brain.handle("play another song")
+    assert played == ["telugu lessons", ("telugu lessons", 1)]
+    brain.handle("google exam tips")
+    assert "google.com/search" in did[-1][1]
+    brain.handle("full screen")
+    assert did[-1] == ("keys", "f")
+    brain.handle("close it")
+    assert did[-1][0] in ("close_tab", "close_app")
+
+
+def test_other_talk_does_not_start_anything(brain):
+    for said in ("I told him yesterday", "okay", "nice", "yes", "no", "it was good", "we should go home now", "my friend is coming", "hmm"):
+        assert brain.choose([said]) is None, said
+    assert brain.choose(["nova"]) == "hello"
+    assert brain.choose(["bye"]) == "stop listening"
+    assert brain.handle("stop listening").kind == "sleep"
+    assert brain.handle(brain.choose(["close Nova"])).kind == "exit"
+
+
+def test_picks_the_spelling_that_is_a_command(brain):
+    assert brain.choose(["hope and YouTube", "open YouTube"]) == "open YouTube"
+    assert brain.choose(["what is photosynthesis"]) == "what is photosynthesis"
+
+
+def test_songs_and_its_own_voice_do_not_start_anything(brain):
+    assert brain.choose(["what is love baby don't hurt me"], music=True) is None
+    assert brain.choose(["next song"], music=True) == "next song"
+    assert brain.choose(["stop"], music=True) == "pause the song"
+    assert brain.choose(["opening YouTube"], speaking="Opening YouTube.") is None
+    assert brain.choose(["open YouTube"], speaking="Try saying: open YouTube.") is None
+    assert brain.choose(["stop"], speaking="Opening YouTube.") == "stop"
+
+
+def test_a_yes_counts_only_after_a_question(brain, home):
+    assert brain.choose(["yes"]) is None
+    brain.handle("arrange downloads")
+    assert brain.choose(["yes"]) == "yes"
+
+
+@pytest.fixture
+def notepad(brain, monkeypatch):
+    """Notepad is open and in front. Returns what was written in it."""
+    page = {"text": "", "front": 7}
+    monkeypatch.setattr("nova.windows.foreground", lambda: page["front"])
+
+    def write(text, only=None):
+        if only and only != page["front"]:
+            return None
+        page["text"] += text
+        return "Notepad"
+
+    monkeypatch.setattr("nova.windows.write", write)
+    monkeypatch.setattr("nova.windows.press", lambda *keys: page.update(text=page["text"][:-1]))
+    brain._writing = {"handle": 7, "app": "notepad", "last": 0, "text": ""}
+    return page
+
+
+def say(brain, *lines):
+    for line in lines:
+        if text := brain.choose([line]):
+            brain.handle(text)
+
+
+def test_writes_what_is_said_in_notepad_until_it_is_told_to_stop(brain, did, notepad):
+    say(brain, "my name is Bharathi full stop", "I like to play games", "comma and open the window", "new line", "what is your name question mark")
+    assert notepad["text"] == "My name is Bharathi. I like to play games, and open the window\nWhat is your name?"
+    say(brain, "extra words", "delete that", "stop typing", "it was good")
+    assert notepad["text"].endswith("name?")
+
+
+def test_commands_still_work_while_writing(brain, did, notepad):
+    say(brain, "open YouTube", "save the file", "hey Nova what time is it")
+    assert notepad["text"] == ""
+    assert did == [("url", "https://www.youtube.com"), ("keys", "ctrl", "s")]
+
+
+def test_never_writes_in_another_window(brain, did, notepad):
+    notepad["front"] = 8
+    say(brain, "this is private", "hello there")
+    assert notepad["text"] == ""
+    assert not brain.handle("dictate: hello").ok
+    notepad["front"] = 7
+    say(brain, "back again")
+    assert notepad["text"] == "Back again"

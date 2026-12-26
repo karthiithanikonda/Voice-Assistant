@@ -220,7 +220,7 @@ def close_browsers() -> int:
 KEYS = {
     "ctrl": 0x11, "shift": 0x10, "alt": 0x12, "win": 0x5B, "tab": 0x09, "w": 0x57, "t": 0x54, "d": 0x44, "left": 0x25, "right": 0x27,
     "up": 0x26, "down": 0x28, "home": 0x24, "end": 0x23, "page_up": 0x21, "page_down": 0x22, "enter": 0x0D, "escape": 0x1B, "space": 0x20,
-    "backspace": 0x08, "delete": 0x2E, "a": 0x41, "c": 0x43, "s": 0x53, "v": 0x56, "x": 0x58, "f5": 0x74, "f11": 0x7A, "plus": 0xBB, "minus": 0xBD,
+    "backspace": 0x08, "delete": 0x2E, "a": 0x41, "c": 0x43, "b": 0x42, "f": 0x46, "h": 0x48, "i": 0x49, "j": 0x4A, "n": 0x4E, "p": 0x50, "u": 0x55, "y": 0x59, "z": 0x5A, "l": 0x4C, "s": 0x53, "v": 0x56, "x": 0x58, "f5": 0x74, "f11": 0x7A, "plus": 0xBB, "minus": 0xBD,
     "printscreen": 0x2C, "mute": 0xAD, "volume_down": 0xAE, "volume_up": 0xAF, "next": 0xB0, "previous": 0xB1, "play_pause": 0xB3,
 }  # fmt: skip
 EXTENDED = {"win", "left", "right", "up", "down", "home", "end", "page_up", "page_down", "delete", "printscreen", "mute", "volume_down", "volume_up", "next", "previous", "play_pause"}
@@ -254,8 +254,16 @@ def _clean(text: str) -> str:
     return re.sub(r"[^a-z0-9]", "", text.lower())
 
 
-def close_tab(name: str, limit: int = 40) -> bool:
+def close_tab(name: str) -> bool:
     """Find a browser tab by the words in its title and close only that tab."""
+    if find_tab(name):
+        press("ctrl", "w")
+        return True
+    return False
+
+
+def find_tab(name: str, limit: int = 40) -> bool:
+    """Bring the browser tab with these words in its title to the front."""
     wanted = _clean(name)
     if not WINDOWS or not wanted:
         return False
@@ -267,8 +275,8 @@ def close_tab(name: str, limit: int = 40) -> bool:
         while True:
             if user32.GetForegroundWindow() != handle:
                 break  # the student clicked elsewhere, so stop pressing keys
-            if wanted in _clean(_title(handle)):
-                press("ctrl", "w")
+            title = _title(handle)
+            if wanted in _clean(title) and (PAGE_TITLE not in title or name == PAGE_TITLE):
                 return True
             press("ctrl", "tab")
             time.sleep(0.16)
@@ -324,6 +332,24 @@ def front_window() -> dict | None:
     return next((window for window in seen if window["handle"] == front), seen[0] if seen else None)
 
 
+def front_page() -> str:
+    """The title of the web page in front, or nothing when another program is in front."""
+    window = front_window() if WINDOWS else None
+    return window["title"] if window and window["program"] in BROWSERS else ""
+
+
+def go_to(url: str) -> bool:
+    """Open an address in the tab that is in front, so that one song does not play over another."""
+    if not front_page() or not keys("ctrl", "l"):
+        return False
+    time.sleep(0.2)
+    if not write(url):
+        return False
+    press("delete")  # removes what the browser adds by itself
+    press("enter")
+    return True
+
+
 def foreground():
     return user32.GetForegroundWindow() if WINDOWS else None
 
@@ -337,16 +363,19 @@ def keys(*names: str) -> str | None:
     return window["title"]
 
 
-def write(text: str) -> str | None:
-    """Type text in the front window, in any language. Returns the window's title."""
+def write(text: str, only=None) -> str | None:
+    """Type text in the front window, in any language. Returns the window's title. `only` is the one window that may get it."""
     window = front_window()
-    if not window or not _bring_forward(window["handle"]):
+    if not window or only and window["handle"] != only or not _bring_forward(window["handle"]):
         return None
     raw = text.encode("utf-16-le")
     for at in range(0, len(raw), 2):
         if user32.GetForegroundWindow() != window["handle"]:
             break  # the student moved to another window, so stop typing
         letter = int.from_bytes(raw[at : at + 2], "little")
+        if letter == 10:
+            press("enter")
+            continue
         strokes = (_Input * 2)()
         for stroke, flags in zip(strokes, (4, 6), strict=True):  # a Unicode letter: down, then up
             stroke.type, stroke.data.key.scan, stroke.data.key.flags = 1, letter, flags
@@ -355,8 +384,8 @@ def write(text: str) -> str | None:
     return window["title"]
 
 
-def wait_for_app(name: str, before: set, seconds: float = 10) -> bool:
-    """Bring an app that was just opened to the front. `before` holds the windows that were open already."""
+def wait_for_app(name: str, before: set, seconds: float = 10):
+    """Bring an app that was just opened to the front and return its window. `before` holds the windows that were open already."""
     start = time.monotonic()
     while WINDOWS and time.monotonic() - start < seconds:
         found = [window for window in windows() if matches_app(window, name.lower()) or _clean(name) in _clean(window["title"])]
@@ -365,9 +394,40 @@ def wait_for_app(name: str, before: set, seconds: float = 10) -> bool:
         # Some apps show the window they already had, so accept that after a moment.
         if ready := new or (found if time.monotonic() - start > 2.5 else []):
             time.sleep(0.6)
-            return _bring_forward(ready[0]["handle"])
+            return ready[0]["handle"] if _bring_forward(ready[0]["handle"]) else None
         time.sleep(0.15)
-    return False
+    return None
+
+
+def blank_page(app: str, handle, before: set) -> None:
+    """Make sure that dictation starts on an empty page, and never in a document that was open already."""
+    if app == "notepad" and handle in before:
+        press("ctrl", "n")
+        time.sleep(0.8)
+    elif app.startswith("word"):
+        time.sleep(2.5)
+        press("ctrl", "n") if handle in before else press("escape")  # escape leaves the start screen for a blank document
+        time.sleep(1)
+
+
+def explorer_folder() -> str | None:
+    """The folder that File Explorer shows, when it is in front."""
+    window = front_window() if WINDOWS else None
+    if not window or window["class"] != "CabinetWClass":
+        return None
+    try:
+        import comtypes
+        import comtypes.client
+
+        comtypes.CoInitialize()
+        shell = comtypes.client.CreateObject("Shell.Application", dynamic=True)
+        opened = [item for item in (shell.Windows().Item(number) for number in range(shell.Windows().Count)) if item and item.HWND == window["handle"]]
+        paths = [item.Document.Folder.Self.Path for item in opened]
+        # A window can have several tabs. The one in front gives the window its title.
+        return next((path for path in paths if os.path.basename(path).lower() in window["title"].lower()), None) or (paths[0] if len(paths) == 1 else None)
+    except Exception:
+        log.exception("Could not ask File Explorer for its folder")
+        return None
 
 
 def resize_window(bigger: bool) -> str | None:

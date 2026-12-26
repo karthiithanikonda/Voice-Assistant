@@ -24,6 +24,16 @@ VERBS = r"(?:open|close|play|search|set|remind|add|take|show|mute|unmute|increas
 WRITES = r"(?:type|write|send|compose|translate|email)"
 YES = r"yes|yeah|yep|yes please|sure|confirm|do it|go ahead|okay do it|ok do it|yes do it|haan|avunu"
 NO = r"no|nope|cancel|cancel it|stop|don't|do not|don't do it|never mind|nevermind|leave it"
+BYE = r"(?:exit|quit|goodbye|good bye|bye|bye bye)"
+ASKS = r"(?:who|what|which|where|when|why|how|is|are|was|were|do|does|did|can|define|explain|describe|meaning of|definition of|tell me (?:about|more about|something about)|information (?:about|on))\b"
+NUMBERS = {"first": 0, "second": 1, "third": 2, "fourth": 3, "fifth": 4, "1st": 0, "2nd": 1, "3rd": 2, "4th": 3, "5th": 4}
+# Apps for writing. After opening one of them, everything that is said is written there until "stop typing".
+WRITERS = ("notepad", "word", "wordpad", "sticky notes", "onenote")
+MARKS = [
+    (r"\s*\b(?:full stop|period)\b", "."), (r"\s*\bcomma\b", ","), (r"\s*\bquestion mark\b", "?"), (r"\s*\bexclamation mark\b", "!"), (r"\s*\bcolon\b", ":"),
+    (r"\s*\b(?:new|next) line\b\s*", "\n"), (r"\s*\b(?:new|next) paragraph\b\s*", "\n\n"),
+]  # fmt: skip
+PLAYERS = ("spotify", "youtube music", "netflix", "prime video", "hotstar")
 FRONT = r"(?:this|the|current|that)(?: current)?"
 LANGUAGES = {
     "telugu": "te", "hindi": "hi", "english": "en", "tamil": "ta", "kannada": "kn", "malayalam": "ml", "marathi": "mr", "bengali": "bn",
@@ -53,6 +63,15 @@ SHORTCUTS = [
     (r"(?:press |hit )(?:the )?space(?: ?bar)?(?: key)?", ("space",), "Okay."),
     (r"(?:press |hit )(?:the )?tab(?: key)?", ("tab",), "Okay."),
     (r"(?:press |hit )(?:the )?backspace(?: key)?", ("backspace",), "Okay."),
+    (rf"print{THIS}(?: (?:file|page|document))?", ("ctrl", "p"), "Here is the print window."),
+    (r"bookmark(?: this| the)?(?: page)?", ("ctrl", "d"), "Bookmarking it."),
+    (r"undo (?:the )?(?:typing|text)", ("ctrl", "z"), "Undone."),
+    (r"redo(?: that| it)?", ("ctrl", "y"), "Done again."),
+    (r"(?:open |show )(?:the |my )?(?:browser |browsing |chrome )?history", ("ctrl", "h"), "Here is your history."),
+    (r"(?:open )?(?:an? |new )*(?:incognito|private)(?: window| tab| mode)?", ("ctrl", "shift", "n"), "Opening a private window."),
+    (r"make (?:it |this |the text )?bold", ("ctrl", "b"), "Bold."),
+    (r"make (?:it |this |the text )?italic", ("ctrl", "i"), "Italic."),
+    (r"make (?:it |this |the text )?underlined?", ("ctrl", "u"), "Underlined."),
     (r"zoom in(?: more)?", ("ctrl", "plus"), "Zooming in."),
     (r"zoom out(?: more)?", ("ctrl", "minus"), "Zooming out."),
     (r"(?:make (?:it |this )?)?full ?screen|(?:exit|leave) full ?screen", ("f11",), "Okay."),
@@ -67,6 +86,9 @@ class Brain:
         self.notify = notify  # tells the page and the bar about changes
         self._pending: tuple[float, str, Callable[[], Reply]] | None = None
         self._lock = threading.Lock()
+        self._last: tuple[float, str] = (0.0, "")  # the website or app that "close it" means
+        self._played: tuple[str, int] = ("", 0)  # the last search for a video, and which result was played
+        self._writing: dict | None = None  # the window that gets what is said, and the length of what was written last
         self._opened = (0.0, "", set())  # when an app or website was opened, its name, and the windows there were before
         self._rules = [(re.compile(pattern, re.I), getattr(self, name)) for pattern, name in RULES]
 
@@ -88,6 +110,69 @@ class Brain:
         self.store.remember("user", said)
         self.store.remember("nova", reply.show or reply.say)
         return reply
+
+    def choose(self, choices: list[str], music: bool = False, speaking: str = "", name_only: bool = False) -> str | None:
+        """Decide whether something the microphone heard was meant for the assistant, and which spelling fits best.
+
+        The microphone is always on, so other talk, songs and the assistant's own voice must not start anything.
+        """
+        heard = [(*strip_wake(choice, self.name), tidy(choice, self.name)) for choice in choices[:5]]
+        if speaking:  # it hears itself, so only a clear "stop" or the name counts
+            own = set(re.findall(r"\w+", speaking.lower()))
+            for called, _, text in heard:
+                if re.fullmatch(r"(?:stop|quiet|be quiet|enough|okay stop|stop it|wait|shut up)", text, re.I) and not set(text.lower().split()) <= own:
+                    return "stop"
+                if called and self.knows(text) and not set(re.findall(r"\w+", text.lower())) <= own:
+                    return text
+            return None
+        if not music and (written := self._dictated(choices, heard)):
+            return written
+        waiting = bool(self._pending and time.monotonic() - self._pending[0] < 60)
+        first_called, _, first = heard[0]
+        for _, _, text in heard:
+            if re.fullmatch(f"{YES}|{NO}", text, re.I) and waiting:
+                return text
+        if re.fullmatch(r"stop|stop it|stop that|enough", first, re.I):
+            return "pause the song" if music else "stop"
+        if re.fullmatch(f"{YES}|{NO}", first, re.I) and not first_called:
+            return None
+        if re.fullmatch(BYE, first, re.I) and not first_called:
+            return "stop listening"  # "bye" can be the end of a phone call
+        for called, _, text in heard:
+            if called or not name_only and self.knows(text):
+                return text or "hello"
+        if name_only or music:
+            return None
+        if re.match(ASKS, first, re.I) and len(first.split()) > 2 or re.match(VERBS + r"\b", first, re.I) and len(first.split()) > 1:
+            return first
+        # Telugu and Hindi are understood by Gemini.
+        return first if ai.ready(self.store) and re.search(r"[^\x00-\u024F]", first) else None
+
+    def _dictated(self, choices: list[str], heard: list[tuple]) -> str | None:
+        """While the student writes in Notepad, only a few clear commands are not written down."""
+        if not self._writing or windows.foreground() != self._writing["handle"]:
+            return None
+        control = (
+            r"(?:stop|finish|end|pause) (?:typing|writing|dictation|dictating)|(?:i am |i'm )?(?:done|finished) (?:typing|writing)|(?:stop|start) listening|"
+            r"(?:delete|remove|scratch|undo) (?:that|it|this|last (?:line|sentence))|(?:save|select all|copy|paste|cut|undo|redo|print)(?: (?:it|this|that|all|the file|file|the document|typing))?|"
+            r"close (?:it|this|that|notepad|word|the (?:file|window|app|document))|press \w+|make (?:it |this |the text )?(?:bold|italic|underlined?)"
+        )
+        for called, _, text in heard:
+            if re.fullmatch(control, text, re.I) or called and self.knows(text):
+                return text
+            if match := re.fullmatch(r"(open|close|switch to|play) (.{2,40})", text, re.I):
+                target = re.sub(r"^(?:the|my) ", "", match[2], flags=re.I)
+                if match[1].lower() == "play" and re.search(r"\b(?:song|music|video)s?\b", target, re.I) or web.site_name(target) or files.known(target) or windows.find_app(target):
+                    return text
+        return f"dictate: {choices[0]}"
+
+    def knows(self, text: str) -> bool:
+        """Whether this is a command. Carries nothing out."""
+        text = self._split(text)[0]
+        for pattern, action in self._rules:
+            if action.__name__ != "coding" and pattern.fullmatch(text):
+                return action.__name__ != "small_talk" or bool(re.match(r"(?:hello |hi )?how are you|thank", text, re.I))
+        return bool(self._command_inside(text) or knowledge.topic(text) and re.match(ASKS, text, re.I) or maths.answer(text))
 
     @property
     def name(self) -> str:
@@ -137,11 +222,17 @@ class Brain:
         if last := re.search(rf"\s*(?:,|\band then\b|\bthen\b|\band\b)\s+(?={WRITES}\b)", text, re.I):
             return [*self._split(text[: last.start()]), text[last.end() :]]
         parts = re.split(rf"\s*(?:,|\band then\b|\band also\b|\bthen\b|\band\b)\s+(?={VERBS}\b)", text, flags=re.I)[:4]
+        if len(parts) == 1 and (one := re.fullmatch(rf"(?:open|go to|launch|start)(?: up)?(?: the)? (?P<site>{SITE_WORD})(?: app| website)?,? (?:and )?(?P<rest>.+)", text, re.I)):
+            # Speech recognition often leaves out "and": "open YouTube play a song".
+            if re.match(r"(?:search|find|look for|play|watch|listen to)\b", one["rest"], re.I):
+                parts = [f"open {one['site']}", one["rest"]]
+            elif re.search(r"\b(?:songs?|music|videos?)$", one["rest"], re.I):
+                parts = [f"open {one['site']}", f"play {one['rest']}"]
         if len(parts) == 2 and (first := re.fullmatch(r"(?:open|go to|launch|start) (.+)", parts[0], re.I)):
             site = web.site_name(first[1])
-            follow = re.fullmatch(r"(?:search(?: for)?|find|play) (.+)", parts[1], re.I)
+            follow = re.fullmatch(r"(?:search(?: for)?|find|look for|play|watch|listen to) (.+)", parts[1], re.I)
             if site in web.SEARCH and follow and " on " not in parts[1].lower():
-                return [f"play {follow[1]} on youtube" if site == "youtube" and parts[1].lower().startswith("play") else f"search {site} for {follow[1]}"]
+                return [f"play {follow[1]} on youtube" if site == "youtube" and re.match(r"play|watch|listen", parts[1], re.I) else f"search {site} for {follow[1]}"]
         return parts
 
     # Confirming risky steps
@@ -213,7 +304,7 @@ class Brain:
 
     def help(self, match) -> Reply:
         examples = [
-            "open YouTube", "play Naatu Naatu", "close YouTube", "play movie Interstellar", "open downloads", "arrange downloads",
+            "open YouTube", "play Naatu Naatu", "close YouTube", "play movie Interstellar", "open downloads", "arrange my files by name", "open Notepad", "stop typing", "stop listening",
             "solve x squared minus 5x plus 6 equals 0", "what is flexbox", "remind me to study at 6 pm", "weather in Guntur",
             "brief me", "news about cricket", "open Notepad and type hello", "scroll down", "switch to Chrome", "write an email about leave",
         ]  # fmt: skip
@@ -231,6 +322,12 @@ class Brain:
 
     def leave(self, match) -> Reply:
         return Reply("Goodbye. Start me again whenever you need me.", kind="exit")
+
+    def sleep(self, match) -> Reply:
+        return Reply("Okay. Click the circle when you need me.", kind="sleep")
+
+    def wake(self, match) -> Reply:
+        return Reply("I am listening.", kind="wake")
 
     def to_bar(self, match) -> Reply:
         windows.close_tab(windows.PAGE_TITLE)
@@ -380,15 +477,20 @@ class Brain:
     def _visit(self, url: str, name: str) -> Reply:
         shown = name if "." in name else name.title() if name.islower() and len(name) > 3 else name
         shown = {"youtube": "YouTube", "github": "GitHub", "linkedin": "LinkedIn", "whatsapp": "WhatsApp", "chatgpt": "ChatGPT", "imdb": "IMDb"}.get(name.lower(), shown)
+        self._last = (time.monotonic(), name)
         self._opened = (time.monotonic(), shown, {window["handle"] for window in windows.windows()})
         opened = web.open_url(url)
         return Reply(f"Opening {shown}." if opened else f"I could not open {shown}.", kind="open", data={"url": url}, ok=opened)
 
     def _launch(self, app: tuple[str, str]) -> Reply:
         name = app[0].title() if app[0].islower() else app[0]
+        self._last = (time.monotonic(), app[0])
         self._opened = (time.monotonic(), app[0], before := {window["handle"] for window in windows.windows()})
         opened = windows.open_app(app[1])
-        threading.Thread(target=windows.wait_for_app, args=(app[0], before), daemon=True).start()  # Windows may leave it behind the others
+        self._writing = None
+        threading.Thread(target=self._bring, args=(app[0], before), daemon=True).start()
+        if opened and app[0] in WRITERS:
+            return Reply(f"Opening {name}. Tell me what to write.", f"Opening {name}. Tell me what to write. Say **stop typing** when you are done.", kind="open")
         return Reply(f"Opening {name}." if opened else GONE, kind="open", ok=opened)
 
     def open_file(self, match) -> Reply | None:
@@ -401,6 +503,14 @@ class Brain:
         return Reply(f"Opening {found[0].name}.", f"Opening **{found[0].name}**\n\n{others}", "open")
 
     # Closing
+
+    def close_it(self, match) -> Reply | None:
+        """'Close it' means what was opened last."""
+        (when, name), self._last = self._last, (0.0, "")
+        if name and time.monotonic() - when < 1800:
+            return self._close_one(name)
+        done = windows.close_front_tab()
+        return Reply("Closed the tab." if done else "Tell me what to close, such as: close YouTube.", ok=done)
 
     def close_front(self, match) -> Reply | None:
         what = match["what"].lower()
@@ -450,11 +560,67 @@ class Brain:
         if site not in web.SEARCH:
             return None
         query = re.sub(r"^(?:for|about)\s+", "", match["what"].strip(), flags=re.I)
-        opened = web.open_url(web.search_url(site, query))
+        if site == "youtube":
+            self._played = (query, -1)
+        opened = self._show(web.search_url(site, query), site)
         return Reply(f"Searching {site.title() if site != 'youtube' else 'YouTube'} for {query}.", kind="open", ok=opened)
+
+    def _site_here(self) -> str | None:
+        """The website the student is on, so that 'search for shoes' after 'open Amazon' searches there."""
+        if title := windows.front_page():
+            return web.site_in(title)
+        when, name = self._last
+        site = web.site_name(name) if name and time.monotonic() - when < 600 else None
+        return site if site in web.SEARCH else None
+
+    def _show(self, url: str, site: str) -> bool:
+        """Open an address of a website, in the tab in front when that already shows this website."""
+        self._last = (time.monotonic(), site)
+        here = windows.front_page()
+        return bool(here and web.site_in(here) == site and windows.go_to(url)) or web.open_url(url)
+
+    def _play_video(self, query: str, number: int = 0) -> None:
+        """Play a video in the YouTube tab that is open, or in a new one."""
+        again, self._played, self._last = bool(self._played[0]), (query, number), (time.monotonic(), "youtube")
+
+        def show(url: str) -> None:
+            here = web.site_in(windows.front_page()) == "youtube"
+            if not ((here or again and windows.find_tab("YouTube")) and windows.go_to(url)):
+                web.open_url(url)
+
+        web.open_later(lambda: web.youtube_video(query, number), show)
+
+    def play_number(self, match) -> Reply | None:
+        """'Play the second one' after a search on YouTube, and 'play another song'."""
+        query, number = self._played
+        if not query:
+            return None
+        number = NUMBERS[match["number"].lower()] if match["number"] else number + 1
+        self._play_video(query, number)
+        return Reply("Playing it.", kind="play")
+
+    def video_key(self, match) -> Reply | None:
+        if web.site_in(windows.front_page()) != "youtube":
+            return None
+        text = match[0].lower()
+        key, said = (
+            ("escape", "Okay.") if re.match("exit|leave|close|small", text) else ("f", "Full screen.") if "screen" in text else ("c", "Okay.") if re.search("caption|subtitle", text)
+            else ("j", "Going back 10 seconds.") if re.search("back|rewind", text) else ("l", "Going forward 10 seconds.")
+        )  # fmt: skip
+        return Reply(said, ok=bool(windows.keys(key)))
+
+    def buy(self, match) -> Reply:
+        self._show(web.search_url("amazon", match["what"]), "amazon")
+        return Reply(f"Here is {match['what']} on Amazon.", kind="open")
 
     def search(self, match) -> Reply:
         query = match["what"].strip()
+        site = None if re.match("google|browse|search the (?:web|internet)", match[0], re.I) else self._site_here()
+        if site and site not in ("google", "google drive", "gmail", "google news"):
+            if site == "youtube":
+                self._played = (query, -1)
+            self._show(web.search_url(site, query), site)
+            return Reply(f"Searching {site.title().replace('tube', 'Tube')} for {query}.", kind="open")
         opened = web.open_url(web.search_url("google", query))
         return Reply(f"Searching Google for {query}.", kind="open", ok=opened)
 
@@ -462,7 +628,9 @@ class Brain:
         web.open_url(web.search_url("google", match["what"]) + "&udm=2")
         return Reply(f"Here are pictures of {match['what']}.", kind="open")
 
-    def directions(self, match) -> Reply:
+    def directions(self, match) -> Reply | None:
+        if web.site_name(match["what"]) or files.known(match["what"]):
+            return None  # "take me to Amazon"
         web.open_url("https://www.google.com/maps/dir/?api=1&destination=" + web.quote_plus(match["what"]))
         return Reply(f"Opening directions to {match['what']}.", kind="open")
 
@@ -473,18 +641,20 @@ class Brain:
     def play(self, match) -> Reply:
         words, site = match["what"].strip(), (match.groupdict().get("site") or "youtube")
         site = web.site_name(site) or "youtube"
+        if not match.groupdict().get("site") and (here := self._site_here()) in PLAYERS:
+            site = here
         query = re.sub(r"^(?:the |a |an |some )?(?:songs?|music|video|videos)(?: of| by| from)? |^(?:the|some) ", "", words, flags=re.I).strip()
         if re.fullmatch(r"(?:a |some |the )?(?:songs?|music|something)", words, re.I):
-            query = "latest hit songs playlist"
+            query = "latest hit songs"
         if site != "youtube" and site in web.SEARCH:
-            web.open_url(web.search_url(site, query))
+            self._show(web.search_url(site, query), site)
             return Reply(f"Searching {site.title()} for {query}.", kind="open")
-        web.open_later(lambda: web.youtube_video(query))
+        self._play_video(query)
         return Reply(f"Playing {query} on YouTube.", kind="play")
 
     def trailer(self, match) -> Reply:
         name = match["what"].strip()
-        web.open_later(lambda: web.youtube_video(f"{name} official trailer"))
+        self._play_video(f"{name} official trailer")
         return Reply(f"Playing the trailer of {name}.", kind="play")
 
     def play_movie(self, match) -> Reply:
@@ -530,14 +700,18 @@ class Brain:
 
     def arrange(self, match) -> Reply:
         text = match["what"].strip()
-        by = "date" if re.search(r"\bby (?:date|month|time)\b", text, re.I) else "type"
-        name = re.sub(r"\s*\b(?:by|according to|based on)\b.*$", "", text, flags=re.I)
-        name = re.sub(r"^(?:all )?(?:the |my )?(?:files|folders|everything)?\s*(?:in|on|inside)?\s*(?:the |my )?|\s+files$", "", name, flags=re.I).strip() or "downloads"
-        folder = files.folder_named(name)
+        by = "date" if re.search(r"\b(?:date|month|time)\b", text, re.I) else "name" if re.search(r"\bnames?\b", text, re.I) else "type"
+        name = re.sub(r"\s*\b(?:by|according|based|as per|with respect|into|in to|using|and put|in their|to their|type wise|name wise|date wise|(?:type|name|date)wise)\b.*$", "", text, flags=re.I)
+        name = re.sub(r"^(?:all )?(?:of )?(?:the |my )?(?:files|folders|everything)?(?: and (?:files|folders))?\s*(?:in|on|inside|of|from)?\s*(?:the |my )?|\s+files$", "", name, flags=re.I).strip()
+        # Without a name it is the folder that is open in File Explorer.
+        if not name or re.fullmatch(r"(?:(?:this|that|file|the|my|current|open) ?)*(?:folder|explorer|file explorer|expoler|files?|it|here|computer|laptop|this|that|system)?", name, re.I):
+            opened = windows.explorer_folder()
+            folder = Path(opened) if opened and Path(opened).is_dir() else files.known("downloads")
+        else:
+            folder = files.folder_named(name)
         if not folder:
             return Reply(f"I could not find a folder called {name}.", ok=False)
-        planned = files.plan(folder, by)
-        return self.offer_arrange(planned)
+        return self.offer_arrange(files.plan(folder, by))
 
     def offer_arrange(self, planned: dict) -> Reply:
         total = len(planned["moves"])
@@ -552,7 +726,7 @@ class Brain:
             return Reply(f"Done. I moved {result['moved']} files in {result['name']}.{missed} Say undo to put them back.", kind="arranged", data={"folder": result["folder"]})
 
         return self.ask_first(
-            f"I would move {total} file{'s' if total > 1 else ''} in {planned['name']} into {len(planned['groups'])} folders. Nothing is deleted. Shall I?", run,
+            f"I would move {total} file{'s' if total > 1 else ''} in {planned['name']} by {planned['by']} into {len(planned['groups'])} folders. Nothing is deleted. Shall I?", run,
             f"In **{planned['name']}** I would move {total} files into these folders. Nothing is deleted, and you can undo it.\n\n| Folder | Files |\n|---|---|\n{rows}\n\nShall I do it?",
         )  # fmt: skip
 
@@ -643,9 +817,80 @@ class Brain:
 
     # Working in the window in front
 
+    def _bring(self, app: str, before: set) -> None:
+        """Windows may leave a new window behind the others. Also gets a writing app ready for dictation."""
+        handle = windows.wait_for_app(app, before)
+        if handle and app in WRITERS:
+            windows.blank_page(app, handle, before)
+            self._writing = {"handle": windows.foreground(), "app": app, "last": 0, "text": ""}
+
+    def dictate(self, match) -> Reply:
+        text, writing = match["what"].strip(), self._writing
+        if not writing:
+            return Reply("Open Notepad first, or say start typing.", ok=False)
+        for spoken, mark in MARKS:
+            text = re.sub(spoken, lambda found, mark=mark: mark, text, flags=re.I)
+        before = writing["text"]
+        if not before or before[-1] in ".?!\n":
+            text = text[:1].upper() + text[1:]
+        if before and before[-1] != "\n" and text[:1] not in ".,?!:\n":
+            text = " " + text
+        if not windows.write(text, writing["handle"]):
+            return Reply(f"Click {writing['app'].title()} first, and I go on writing there.", ok=False)
+        writing["text"], writing["last"] = (before + text)[-200:], len(text)
+        return Reply("", text.strip() or "New line.", kind="typed")
+
+    def start_writing(self, match) -> Reply:
+        """Write in whatever window is in front, until 'stop typing'."""
+        window = windows.front_window()
+        if not window:
+            return Reply(NO_WINDOW, ok=False)
+        self._writing = {"handle": window["handle"], "app": window["title"], "last": 0, "text": ""}
+        return Reply("Tell me what to write.", "Tell me what to write. Say **stop typing** when you are done.")
+
+    def stop_writing(self, match) -> Reply:
+        was, self._writing = self._writing, None
+        return Reply("I stopped writing." if was else "I was not writing.")
+
+    def delete_written(self, match) -> Reply | None:
+        writing = self._writing
+        if not writing or not writing["last"] or windows.foreground() != writing["handle"]:
+            return None
+        for _ in range(writing["last"]):
+            windows.press("backspace")
+        writing["text"], writing["last"] = writing["text"][: -writing["last"]], 0
+        return Reply("", "Removed.", kind="typed")
+
+    def find_here(self, match) -> Reply:
+        done = windows.keys("ctrl", "f")
+        time.sleep(0.3)
+        done = done and windows.write(match["what"])
+        return Reply(f"Looking for {match['what']}." if done else NO_WINDOW, ok=bool(done))
+
+    def snap(self, match) -> Reply:
+        side = "left" if "left" in match[0].lower() else "right"
+        done = windows.keys("win", side)
+        return Reply(f"The window is on the {side}." if done else NO_WINDOW, ok=bool(done))
+
+    def newest_file(self, match) -> Reply:
+        found = files.newest(files.known("downloads"))
+        if not found:
+            return Reply("Your Downloads folder has no files.", ok=False)
+        files.show(found)
+        return Reply(f"Opening {found.name}.", kind="open")
+
+    def spell(self, match) -> Reply:
+        word = re.sub(r"\W", "", match["what"])[:40]
+        return Reply(", ".join(word.upper()) + ".", f"**{word}**: {' '.join(word.upper())}")
+
     def _ready(self) -> Reply | None:
         """After 'open Notepad and type hello', wait until Notepad is in front. Returns a reply when it did not come."""
         (when, name, before), self._opened = self._opened, (0.0, "", set())
+        if name in WRITERS and time.monotonic() - when < 5:  # it is being brought to the front already
+            stop = time.monotonic() + 14
+            while not self._writing and windows.WINDOWS and time.monotonic() < stop:
+                time.sleep(0.1)
+            return None if self._writing or not windows.WINDOWS else Reply(f"{name.capitalize()} did not open in time, so I typed nothing.", ok=False)
         if time.monotonic() - when < 5 and not windows.wait_for_app(name, before):
             return Reply(f"{name.capitalize()} did not come to the front in time, so I typed nothing.", ok=False)
         return None
@@ -862,8 +1107,10 @@ RULES = [
     (r"(?:give me )?(?:a )?(?:study tips?|tips? (?:for|to) stud(?:y|ying))|how (?:can|do|should) i study(?: better| well)?", "study_tip"),
     (r"(?:help|help me|what can you do|what can i (?:say|ask)|show (?:me )?(?:the )?commands)", "help"),
     (r"(?:repeat|repeat that|say (?:that|it) again|what did you say)", "repeat"),
+    (r"(?:stop|pause|quit) listening(?: to me)?(?: now)?|(?:go to )?sleep(?: now)?|take a break|(?:don't|do not) listen(?: to me)?|(?:turn off|mute|switch off|stop)(?: the| your)? (?:mic|microphone)", "sleep"),
+    (r"(?:start|keep|continue) listening(?: to me)?|wake up|listen to me|are you (?:there|listening)", "wake"),
     (r"(?:stop|be quiet|quiet|shut up|stop talking|stop speaking|silence|enough)", "be_quiet"),
-    (r"(?:exit|quit|goodbye|good bye|bye|bye bye|(?:close|exit|quit|stop) (?:the )?(?:assistant|nova|yourself)(?: app| application| completely)?)", "leave"),
+    (r"(?:(?:exit|quit|goodbye|good bye|bye|bye bye)(?: nova)?|(?:close|exit|quit|stop|shut down) (?:the )?(?:assistant|nova|yourself)(?: app| application| completely)?)", "leave"),
     (r"(?:minimi[sz]e yourself|go (?:to )?(?:the )?(?:top|mini mode|small mode)|mini mode|close (?:your|this assistant) (?:page|tab|window)|hide)", "to_bar"),
     # Time
     (r"(?:what(?:'s| is) the time|what time is it|time|tell me the time|current time|the time)(?: now| right now| please)?(?: (?:in|at) (?P<place>.+))?", "time"),
@@ -882,9 +1129,19 @@ RULES = [
     (r"(?:mark|tick|check)(?: off)?(?: the)?(?: task)? (?P<what>.+?) (?:as )?(?:done|finished|complete|completed)|(?:complete|finish)(?: the)? task (?P<what2>.+)|i (?:have )?(?:finished|completed|done) (?P<what3>.+)", "finish_task"),
     (r"(?:take|make|write|add|save)(?: an?| the)? (?:quick )?note(?: that| to| saying|:)? (?P<what>.+)|note(?: that| down|:) (?P<what2>.+)|remember that (?P<what3>.+)", "add_note"),
     (r"(?:show|list|read|what are|open)(?: me)?(?: all)?(?: my| the)? notes", "list_notes"),
+    # Writing down what is said
+    (r"dictate: (?P<what>(?s:.+))", "dictate"),
+    (r"(?:start|begin|resume|continue) (?:typing|writing|dictation|dictating)(?: here)?|(?:write|type) (?:down )?(?:what|everything|whatever) i (?:say|tell|told)(?: you)?(?: here)?|take dictation", "start_writing"),
+    (r"(?:stop|finish|end|pause) (?:typing|writing|dictation|dictating)|(?:i am |i'm )?(?:done|finished) (?:typing|writing)", "stop_writing"),
+    (r"(?:delete|remove|scratch|undo) (?:that|it|this|last (?:line|sentence))", "delete_written"),
     # Working in the window in front
+    (r"(?:find|search|search for|look for) (?P<what>.+) (?:on|in) (?:this|the) (?:page|document|file)", "find_here"),
+    (r"(?:snap|move|put)(?: (?:this|the|it))?(?: window)? (?:to |on )?(?:the )?(?:left|right)(?: side| half)?", "snap"),
+    (r"open (?:the |my )?(?:latest|last|newest|recent|most recent)(?: downloaded)? (?:file|download|downloaded file)", "newest_file"),
+    (r"(?:how (?:do|to) (?:you |i |we )?spell|spell|what is the spelling of|spelling of)(?: the word)? (?P<what>\w+)", "spell"),
     (r"type (?:out |this )?(?P<what>.+)|write (?:down )?(?!(?:an?|the|me|some|code|program|down)\b)(?P<what2>.+)", "type_text"),
-    (r"(?:scroll|page|go|press|hit|open|new|next|previous|switch|reopen|refresh|reload|copy|paste|cut|select|save|zoom|full|make|exit|leave)\b.*", "shortcut"),
+    (r"(?:make (?:it |this |the video )?)?full ?screen|(?:exit|leave|close) full ?screen|(?:make (?:it|the video) )?small(?:er)?(?: screen)?|(?:turn )?(?:on |off )?(?:the )?(?:captions|subtitles)(?: on| off)?|(?:rewind|go back|skip back|move back)(?: a bit| a little| \w+ seconds?)?|(?:fast )?forward(?: a bit| a little| \w+ seconds?)?|skip (?:ahead|forward|\w+ seconds?)(?: \w+ seconds?)?|move forward(?: \w+ seconds?)?", "video_key"),
+    (r"(?:scroll|page|go|press|hit|open|new|next|previous|switch|reopen|refresh|reload|copy|paste|cut|select|save|zoom|full|make|exit|leave|print|bookmark|undo|redo|show|private|incognito)\b.*", "shortcut"),
     (r"(?:maximi[sz]e|minimi[sz]e)(?: (?:this|the|it))?(?: (?:window|app|page))?", "resize"),
     (r"(?:switch(?: over)?|go back|change) to (?P<what>.+)", "switch"),
     (r"read (?:out )?(?:this|it|that|(?:the |this )?(?:selected |highlighted )?(?:text|paragraph|selection))(?: aloud| out| out loud| to me| for me)*", "read_selection"),
@@ -899,7 +1156,8 @@ RULES = [
     (r"(?:flip|toss)(?: an?| the)? coin|(?:roll|throw)(?: an?| the)? (?:dice|die)|(?:pick|give me|choose|tell me)?(?: ?an?)? ?(?:random )number(?: (?:between|from) .+)?", "chance"),
     # Sound, screen, power
     (r"(?:un)?mute(?: the)?(?: volume| sound| laptop| computer)?|(?:turn |put )?(?:the )?(?:volume|sound) (?:up|down)(?: by .+)?|(?:turn|increase|decrease|reduce|raise|lower|set)(?: up| down)?(?: the)? (?:volume|sound)(?: (?:by|to) .+)?|(?:make it )?(?:louder|quieter|softer)|volume (?:to )?\d+.*", "volume"),
-    (r"(?:pause|resume|continue)(?: the)?(?: song| music| video| movie| it)?|play (?:it )?again|(?:play )?(?:the )?(?:next|previous)(?: song| video| track| one)|skip(?: this)?(?: song| video)?|stop (?:the )?(?:song|music|video|movie)", "media"),
+    (r"(?:play|open|watch|click|click on|select|choose)(?: on)?(?: the)? (?P<number>first|second|third|fourth|fifth|1st|2nd|3rd|4th|5th)(?: one| song| video| result| link)?|(?:play |put )?(?:an?other|a different|some other)(?: song| video| one)|(?:change|skip) (?:the |this )?(?:song|video)|play something else|(?:i )?(?:don't|do not) like (?:this|the) (?:song|video)", "play_number"),
+    (r"(?:pause|resume|continue)(?: the)?(?: song| music| video| movie| it)?|play (?:it )?again|(?:play )?(?:the )?(?:next|previous)(?: song| video| track| one)|skip(?: this)?(?: song| video)?|(?:stop|pause) (?:the |this )?(?:song|music|video|movie|playing|playing (?:the )?(?:song|music|video))|(?:continue|resume|start) (?:the )?(?:song|music|video|playing)(?: again)?", "media"),
     (r"(?:turn |set |increase|decrease|reduce|raise|lower|make)?(?: ?(?:up|down))?(?: ?the)? ?(?:screen )?brightness.*", "brightness"),
     (r"(?:what(?:'s| is)|how much|check|show)?(?: ?(?:is )?(?:the|my))? ?battery.*", "battery"),
     (r"(?:take|capture|get)?(?: ?an?| ?the)? ?screen ?shots?", "screenshot"),
@@ -908,7 +1166,7 @@ RULES = [
     (r"(?:cancel|stop|don't)(?: the)? (?:shut ?down|restart)|(?:shut ?down|restart|reboot|turn off|switch off)(?: the| my| this)? ?(?:computer|laptop|pc|system)?", "power"),
     (r"(?:what(?:'s| is) |how(?:'s| is) )?(?:the )?(?:weather|temperature|climate|forecast)(?: today| tomorrow| now| like| outside)*(?: (?:in|at|for|of) (?P<place>.+?))?(?: today| tomorrow| now)?|will it rain(?: today| tomorrow)?(?: in (?P<place2>.+))?", "weather"),
     # Folders
-    (r"(?:arrange|organi[sz]e|sort|clean up|tidy(?: up)?|clean)(?: up)? (?P<what>.+)", "arrange"),
+    (r"(?:arrange|re ?arrange|organi[sz]e|sort|group|clean up|tidy(?: up)?|clean)(?: up| out)? (?P<what>.+)|put (?P<what2>(?:my |the |all )*files) in(?:to|side)? (?:their |the )?folders?", "arrange"),
     (r"undo(?: that| it| the arrange(?:ment)?| the last (?:one|change|move))?|put (?:them|it|the files|everything) back", "undo"),
     (rf"(?:create|make|add)(?: an?| the)?(?: new)? folder(?: called| named| with (?:the )?name)? (?P<what>.+?)(?: (?:in|on|inside)(?: the| my)? (?P<place>{FOLDER_WORD}|.+? folder))?", "create_folder"),
     (rf"(?:create|make|add)(?: an?| the)?(?: new)? folder(?: in| on| inside)(?: the| my)? (?P<place>{FOLDER_WORD})(?: called| named) (?P<what>.+)", "create_folder"),
@@ -927,6 +1185,7 @@ RULES = [
     (rf"(?:play|watch|find|search for|search|i want to watch)(?: the)? (?P<what>.+?) (?:movies?|films?|cinema)(?: on (?P<site>{SITE_WORD}))?", "play_movie"),
     (r"watch (?P<what>.+?) on (?P<site>netflix|prime video|amazon prime|prime|jio ?hotstar|hotstar)", "play_movie"),
     # Closing
+    (r"(?:close|exit|quit)(?: it| that| this| this one| that one)(?: now)?", "close_it"),
     (rf"close {FRONT} (?P<what>tab|page|website|site|window|app|application|one)", "close_front"),
     (r"(?:close|shut)(?: down)?(?: all| every)?(?: of)?(?: the| my| these)? ?(?:websites?|sites|web ?pages|tabs|browsers?|online(?: .*)?|internet|everything online|chrome tabs)", "close_web"),
     (r"(?:close|exit|quit|shut|stop) (?P<what>.+)", "close"),
@@ -935,12 +1194,22 @@ RULES = [
     (r"(?:show(?: me)?|find|search(?: for)?|open)(?: some| the)? (?:images?|pictures?|photos?|pics) (?:of|for) (?P<what>.+)", "pictures"),
     (r"(?:navigate to|directions? to|show me the way to|take me to|route to|drive to|how (?:do|can) i (?:go|get) to) (?P<what>.+)", "directions"),
     (r"(?:where is|show(?: me)?|find|locate) (?P<what>.+?) (?:on|in)(?: the| google)? maps?", "map"),
-    (rf"(?:search|look up|find|check)(?: in| on)? (?P<site>{SITE_WORD}) (?:for )?(?P<what>.+)", "search_on"),
-    (rf"(?:search|look up|find|check|show me)(?: for)? (?P<what>.+?) (?:on|in|from) (?P<site>{SITE_WORD})", "search_on"),
-    (r"(?:play|watch|listen to|put on|start playing) (?P<what>.+?)(?: on (?P<site>youtube|you tube|spotify|jiosaavn|youtube music))?", "play"),
-    (r"(?:search(?: the (?:web|internet))?(?: for)?|google(?: search)?(?: for)?|look up|browse(?: for)?) (?P<what>.+)", "search"),
+    (rf"(?:in|on|from)(?: the)? (?P<site>{SITE_WORD}) (?:please )?(?:search(?: for)?|find|look for|show(?: me)?|open) (?P<what>.+)", "search_on"),
+    (rf"(?:in|on|from)(?: the)? (?P<site>{SITE_WORD}) (?:please )?(?:play|put|watch) (?P<what>.+)", "play"),
+    (rf"(?:search|look up|find|check|look)(?: in| on)? (?P<site>{SITE_WORD}) (?:for )?(?P<what>.+)", "search_on"),
+    (rf"(?:search|look up|look|find|find me|check|show me|i want|get me)(?: for)? (?P<what>.+?) (?:on|in|from) (?P<site>{SITE_WORD})", "search_on"),
+    (r"(?:play|watch|listen to|listen|hear|put on|put|start playing|turn on|sing)(?: me| for me| us)? (?P<what>.+?)(?: (?:on|in|from) (?P<site>youtube|you tube|spotify|jio ?saavn|youtube music))?", "play"),
+    (r"(?:buy|i want to buy|order)(?: me)?(?: an?| some)? (?P<what>.+)", "buy"),
+    (r"(?:search(?: the (?:web|internet))?(?: for)?|google(?: search)?(?: for)?|look up|look for|find(?: me)?|browse(?: for)?) (?P<what>.+)", "search"),
     # Opening
     (r"(?:open|launch|start|run|visit|go to|show me|bring up|take me to)(?: up)?(?: the| my)? (?P<what>.+)", "open"),
+    # Short ways of saying it, and commands whose first word was not heard
+    (rf"(?P<what>{SITE_WORD}|{FOLDER_WORD})(?: (?:open|kholo|open karo|open chey|open cheyi|open it))?", "open"),
+    (r"(?P<what>(?!(?:who|what|which|where|when|why|how|do|does|did|is|are|can)\b)[\w .]+?) (?:open|kholo)(?: karo| chey| cheyi| it)?", "open"),
+    (r"(?P<what>(?!(?:who|what|which|where|when|why|how|do|does|did|is|are|can)\b)[\w .]+?) (?:close|band)(?: karo| chey| cheyi| it)?", "close"),
+    (r"(?P<what>(?!(?:who|what|which|where|when|why|how|is|are|was|do|does|did|can|tell|explain|open|close|stop|i|my|the best|this|that)\b).+? (?:songs?|music|video songs?|videos?|paata|patalu))(?: (?:on|in) (?P<site>youtube|you tube|spotify))?(?: play)?", "play"),
+    (r"(?P<what>(?!(?:who|what|which|where|when|why|how|is|are|was|do|does|did|can|tell|explain|open|close|stop|i|my|this|that)\b).+?) (?:trailer|teaser)", "trailer"),
+    (r"(?P<what>(?!(?:who|what|which|where|when|why|how|is|are|was|do|does|did|can|tell|explain|open|close|stop|i|my|this|that|good|best|an?|the)\b).+?) (?:full )?(?:movie|film|cinema)", "play_movie"),
     # Coding topics
     (r"(?:what(?:'s| is| are| does)|explain|define|tell me about|describe|meaning of|how (?:does|do|to use))(?: the)? (?P<what>.+?)(?: work| mean| works)?(?: with (?:an )?example| to me| in simple words)?", "coding"),
 ]  # fmt: skip

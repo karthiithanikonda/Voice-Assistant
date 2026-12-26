@@ -75,3 +75,25 @@ def test_windows_calls():
     assert isinstance(windows.windows(), list)
     assert windows.start_menu(refresh=True)
     assert windows.battery() is None or 0 <= windows.battery()[0] <= 100
+
+
+def test_the_page_controls_the_microphone_of_the_bar(client):
+    assert client.get("/api/settings").json()["ears"] is False
+    assert client.post("/api/voice", json={}).status_code == 404
+
+    class Ears:
+        on = False
+
+        def turn(self, on):
+            self.on = on
+
+    class Speaker:
+        def stop(self):
+            pass
+
+    hub = client.app.state.hub
+    hub.ears, hub.speaker = Ears(), Speaker()
+    assert client.post("/api/voice", json={}).json() == {"on": True}
+    assert client.post("/api/voice", json={"quiet": True}).json() == {"on": True}
+    assert client.get("/api/settings").json()["listening"] is True
+    assert client.post("/api/voice", json={"on": False}).json() == {"on": False}

@@ -22,7 +22,8 @@ export function folders(view) {
       el('header', {}, el('div.row', {}, folder.parent && el('button.icon-button', { type: 'button', ariaLabel: 'Up one folder', title: 'Up one folder', onclick: () => open(folder.parent) }, icon('arrow-up')), el('h2', {}, folder.name)),
         el('div.row', {},
           el('button.button.tiny', { type: 'button', onclick: () => attempt(() => api('folder/open', 'POST', { path: folder.path })) }, icon('external-link'), 'Open in Explorer'),
-          el('button.button.tiny', { type: 'button', disabled: !folder.files.length, onclick: () => preview('date') }, 'Arrange by month'),
+          el('button.button.tiny', { type: 'button', disabled: !folder.files.length, onclick: () => preview('date') }, 'By month'),
+          el('button.button.tiny', { type: 'button', disabled: !folder.files.length, onclick: () => preview('name') }, 'By name'),
           el('button.button.tiny.primary', { type: 'button', disabled: !folder.files.length, onclick: () => preview('type') }, 'Arrange by type'))),
       folder.files.length ? bars(folder.groups, most) : '',
       el('div.files', {},
@@ -53,7 +54,7 @@ export function folders(view) {
   });
 
   view.append(el('div.page', {},
-    el('header', {}, el('h1', {}, 'Folders'), el('p.muted', {}, 'Say “open downloads” or “arrange downloads by type”. I show you the plan first, and I never delete a file.')),
+    el('header', {}, el('h1', {}, 'Folders'), el('p.muted', {}, 'Say “open downloads”, “arrange downloads by type” or “arrange downloads by name”. I show you the plan first, and I never delete a file.')),
     el('div.folders', {}, el('div', {}, places, el('div.row', {}, el('button.button.quiet', { type: 'button', onclick: () => command('undo').then(() => current && open(current)) }, icon('undo-2'), 'Undo the last one')), space), content)));
   attempt(async () => {
     const found = await api('places');

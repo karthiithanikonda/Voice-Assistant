@@ -58,3 +58,36 @@ def test_creates_folders(home, brain):
     brain.handle("create a folder called Maths Notes in documents")
     assert (home / "Documents" / "Maths Notes").is_dir()
     assert not brain.handle("create a folder called ../..").ok
+
+
+def test_arranges_by_name(home):
+    folder = home / "Documents"
+    (folder / "Physics").mkdir()
+    for name in ("Physics unit 1.pdf", "physics_unit_2.docx", "Python lab 1.py", "python-lab-2.py", "Python notes.txt", "resume.pdf", "IMG_001.jpg", "IMG_002.jpg"):
+        (folder / name).write_text("x")
+    groups = {move["name"]: move["group"] for move in files.plan(folder, "name")["moves"]}
+    assert groups == {
+        "Physics unit 1.pdf": "Physics", "physics_unit_2.docx": "Physics", "Python lab 1.py": "Python Lab", "python-lab-2.py": "Python Lab",
+        "Python notes.txt": "Python", "resume.pdf": "PDFs", "IMG_001.jpg": "Images", "IMG_002.jpg": "Images",
+    }  # fmt: skip
+
+
+@pytest.mark.parametrize(
+    ("said", "by"),
+    [
+        ("arrange my files", "type"), ("arrange my file explorer based on the file and their name", "name"), ("arrange my files by type and name", "name"),
+        ("sort my downloads by name", "name"), ("organise the files in downloads by date", "date"), ("arrange downloads according to type", "type"),
+        ("arrange this folder", "type"), ("put my files into their folders", "type"), ("clean up my downloads folder", "type"), ("arrange all my files in their folders", "type"),
+    ],
+)  # fmt: skip
+def test_understands_how_to_arrange(brain, said, by):
+    assert brain.choose([said]) is not None
+    reply = brain.handle(said)
+    assert reply.kind == "confirm", reply.say
+    assert f"in Downloads by {by}" in reply.say
+
+
+def test_arranges_the_folder_that_is_open(brain, home, monkeypatch):
+    (home / "Documents" / "a.pdf").write_text("x")
+    monkeypatch.setattr("nova.windows.explorer_folder", lambda: str(home / "Documents"))
+    assert "in Documents" in brain.handle("arrange my files by type").say

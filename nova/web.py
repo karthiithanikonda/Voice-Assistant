@@ -102,6 +102,13 @@ def address(spoken: str) -> str | None:
     return text if re.match(r"https?://", text, re.I) else "https://" + text
 
 
+def site_in(title: str) -> str | None:
+    """The website a page belongs to, from its title."""
+    words = re.sub(r"[^a-z0-9]", "", title.lower())
+    # Google comes last, because its name is part of many titles.
+    return next((site for site in sorted(SEARCH, key=lambda site: (site == "google", -len(site))) if site.replace(" ", "") in words), None)
+
+
 def search_url(site: str, query: str) -> str:
     return SEARCH[site].format(quote(query) if site in ("spotify", "myntra", "gmail") else quote_plus(query))
 
@@ -132,13 +139,13 @@ def open_url(url: str) -> bool:
         return False
 
 
-def youtube_video(query: str) -> str:
-    """The address of the first matching video, so that it plays at once. Falls back to the results page."""
+def youtube_video(query: str, number: int = 0) -> str:
+    """The address of a matching video, so that it plays at once. Falls back to the results page."""
     results = search_url("youtube", query)
     try:
         page = httpx.get(results, headers=BROWSER, timeout=5, follow_redirects=True).text
-        if found := re.search(r'"videoRenderer":\{"videoId":"([\w-]{11})"', page):
-            return f"https://www.youtube.com/watch?v={found[1]}"
+        if found := list(dict.fromkeys(re.findall(r'"videoRenderer":\{"videoId":"([\w-]{11})"', page))):
+            return f"https://www.youtube.com/watch?v={found[min(number, len(found) - 1)]}"
     except httpx.HTTPError as error:
         log.warning("YouTube search failed: %s", type(error).__name__)
     return results
@@ -239,6 +246,13 @@ def weather(city: str) -> dict | None:
 _pool = ThreadPoolExecutor(max_workers=2, thread_name_prefix="web")
 
 
-def open_later(find_url) -> None:
+def open_later(find_url, opens=open_url) -> None:
     """Open an address that takes a moment to find, without holding up the answer."""
-    _pool.submit(lambda: open_url(find_url()))
+
+    def work() -> None:
+        try:
+            opens(find_url())
+        except Exception:
+            log.exception("Could not open the address")
+
+    _pool.submit(work)

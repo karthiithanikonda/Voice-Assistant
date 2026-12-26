@@ -8,17 +8,17 @@ import sys
 import threading
 import time
 import tkinter as tk
+from dataclasses import asdict
 
 from .brain import Brain
 from .server import Hub
-from .store import Store
-from .text import strip_wake
-from .voice import Ears, Listener, MicrophoneProblem, Speaker
+from .store import Store, data_dir
+from .voice import Ears, Speaker, Utterance
 
 log = logging.getLogger("nova.bar")
 INK, RAISED, LINE, TEXT, MUTED = "#0d1430", "#1a2450", "#2c3a78", "#eef1ff", "#a3afdf"
-COLOURS = {"idle": "#4fc3ff", "listening": "#ff7a66", "thinking": "#c3a2ff", "speaking": "#6fe3b4"}
-STATUS = {"listening": "Listening…", "thinking": "One moment…"}
+# idle: the microphone is off. ready: it is on. listening: somebody is speaking.
+COLOURS = {"idle": "#66739f", "ready": "#4fc3ff", "listening": "#ff7a66", "thinking": "#c3a2ff", "speaking": "#6fe3b4"}
 WIDTH, HEIGHT, SMALL, TICKS = 500, 60, 60, 30
 STAYS_OPEN = 9  # seconds after an answer, before the bar becomes a circle again
 WINDOWS = sys.platform == "win32"
@@ -34,10 +34,14 @@ class Bar:
         self.closing, self.raised = False, 0.0
         self.pages, self.visible, self.away_since = 0, 0, time.monotonic()
         self.busy = threading.Lock()  # one spoken command at a time
-        self.speaker, self.listener = Speaker(store.get("voice_rate")), Listener()
+        self.told = None  # what the page knows about the microphone
+        self.speaker = Speaker(store.get("voice_rate"))
         self._screen()
         hub.listeners.append(self.events.put)
-        Ears(self.listener, self.speaker, lambda: store.get("language"), self._ears_open, self._overheard)
+        self.ears = hub.ears = Ears(self.speaker, lambda: store.get("language"), self._heard, self._talking, self._problem, data_dir() / "volumes.json")
+        hub.speaker = self.speaker
+        if store.get("hands_free"):
+            self.ears.turn(True)
         if WINDOWS:
             threading.Thread(target=self._hotkey, name="hotkey", daemon=True).start()
 
@@ -57,7 +61,7 @@ class Bar:
         self.canvas.pack(fill="both", expand=True)
         self.entry = tk.Entry(
             root, bg=RAISED, fg=TEXT, insertbackground=TEXT, relief="flat", font=("Segoe UI", 12), highlightthickness=1,
-            highlightbackground=LINE, highlightcolor=COLOURS["idle"],
+            highlightbackground=LINE, highlightcolor=COLOURS["ready"],
         )  # fmt: skip
         self.entry.bind("<Return>", self._typed)
         self.entry.bind("<Escape>", lambda event: self._stop_typing())
@@ -88,9 +92,9 @@ class Bar:
         canvas.delete("all")
         width, height = (SMALL, SMALL) if self.small else (WIDTH, HEIGHT)
         if not self.small:
-            text = STATUS.get(self.state) or self.message or f"Click the circle and speak, or click here to type to {self.brain.name}"
+            text = self.message or (f"I am listening. Click the circle to pause {self.brain.name}." if self.ears.on else "Click the circle once, and I keep listening. Or click here to type.")
             item = canvas.create_text(
-                px(66), px(20), text=text, anchor="nw", width=px(WIDTH - 66 - 86), fill=TEXT if self.message or self.state in STATUS else MUTED,
+                px(66), px(20), text=text, anchor="nw", width=px(WIDTH - 66 - 86), fill=TEXT if self.message else MUTED,
                 font=("Segoe UI", 11), tags="words",
             )  # fmt: skip
             box = canvas.bbox(item)
@@ -112,6 +116,7 @@ class Bar:
         for tick in range(TICKS):
             canvas.create_line(0, 0, 0, 0, width=px(2), capstyle="round", tags=("tick", f"tick{tick}"))
         canvas.create_oval(px(21), px(21), px(39), px(39), outline="", tags="heart")
+        canvas.create_line(px(19), px(41), px(41), px(19), fill=INK, width=px(4), tags="off")
         x, y = self.place or ((self.root.winfo_screenwidth() - px(width)) // 2, px(10))
         self.root.geometry(f"{px(width)}x{px(height)}+{x}+{y}")
         self._ring()
@@ -127,13 +132,16 @@ class Bar:
                 size = 2 + 7 * max(0, math.cos(angle - now * 5)) ** 3
             elif self.state == "speaking":
                 size = 3 + 5 * abs(math.sin(now * 7 + math.sin(tick * 1.7) * 3))
+            elif self.state == "ready":
+                size = 4 + 2 * math.sin(now * 2.2 + tick * math.tau / TICKS * 2)
             else:
-                size = 4
+                size = 3
             inner, outer = 14, 14 + size
             points = [self.px(30 + radius * way(angle)) for radius in (inner, outer) for way in (math.cos, math.sin)]
             self.canvas.coords(f"tick{tick}", *points)
         self.canvas.itemconfigure("tick", fill=colour)
         self.canvas.itemconfigure("heart", fill=colour)
+        self.canvas.itemconfigure("off", state="normal" if self.state == "idle" else "hidden")
 
     # Clicking, typing and dragging
 
@@ -205,82 +213,65 @@ class Bar:
 
     def _menu(self, event) -> None:
         menu = tk.Menu(self.root, tearoff=False)
-        hands_free = self.store.get("hands_free")
         menu.add_command(label="Open the page", command=self.open_page)
-        menu.add_command(label=f"{'Stop' if hands_free else 'Start'} listening for “{self.brain.name}”", command=lambda: self._hands_free(not hands_free))
+        menu.add_command(label="Pause listening" if self.ears.on else "Start listening", command=self.talk)
         menu.add_separator()
         menu.add_command(label="Quit", command=self.quit_app)
         menu.tk_popup(event.x_root, event.y_root)
 
-    def _hands_free(self, on: bool) -> None:
-        self.store.set("hands_free", on)
-        self.hub.notify({"type": "settings"})
-
     # Voice
 
     def talk(self) -> None:
-        if self.state == "listening":
-            self.listener.cancelled.set()
-            return
+        """One click starts a conversation, the next click pauses it."""
         self.speaker.stop()
-        threading.Thread(target=self._listen, daemon=True).start()
+        self._listen(not self.ears.on)
 
-    def _listen(self) -> None:
-        if not self.busy.acquire(blocking=False):
-            return
-        text = ""
-        try:
-            self._show("listening")
-            text = self.listener.listen(self.store.get("language"), on_heard=lambda: self._show("thinking"))
-            if not text:
-                self._show("idle", "" if self.listener.cancelled.is_set() else "I did not hear you. Click the circle and try again.")
-        except MicrophoneProblem as problem:
-            self._show("idle", str(problem))
-        finally:
-            self.busy.release()
+    def _listen(self, on: bool) -> None:
+        self.ears.turn(on)
+        self._show("ready" if on else "idle", "")
+
+    def _talking(self, somebody: bool) -> None:
+        if self.state in ("idle", "ready", "listening"):
+            self._show("listening" if somebody else "ready", quiet=True)
+
+    def _problem(self, text: str) -> None:
+        self._show("idle", text)
+
+    def _heard(self, choices: list[str], utterance: Utterance) -> None:
+        own = self.speaker.text if utterance.own else ""
+        text = self.brain.choose(choices, utterance.music, own, self.store.get("name_only"))
+        log.info("Heard %d words: %s", len(choices[0].split()), "a command" if text else "nothing for me")
         if text:
+            if own:
+                self.speaker.stop()
             self._command(text)
 
     def _command(self, text: str) -> None:
-        again = False
         with self.busy:
-            self._show("thinking")
+            written = text.startswith("dictate: ")
+            if not written:
+                self._show("thinking", f"“{text}”")
             reply = self.brain.handle(text)
-            words = reply.say or reply.show
-            if reply.kind == "quiet":
-                self.speaker.stop()
-                self._show("idle", "")
-                return
-            self._show("idle", words)
-            if self.store.get("speak") and reply.say:
-                self.speaker.rate = self.store.get("voice_rate")
-                self.speaker.say(reply.say)
-            if reply.kind == "exit":
-                time.sleep(1.8)
-                self.events.put({"type": "quit"})
-            again = reply.kind == "confirm"
-        if again:  # hear the yes or no without another click
-            while self.speaker.busy.is_set():
-                time.sleep(0.1)
-            self._listen()
+            self.hub.notify({"type": "exchange", "said": text.removeprefix("dictate: "), "reply": asdict(reply)})
+            self._show("ready", reply.say or reply.show)
+            self._act(reply.kind, reply.say)
 
-    def _ears_open(self) -> bool:
-        return self.shown and not self.visible and not self.typing and self.store.get("hands_free") and not self.busy.locked()
+    def _act(self, kind: str, say: str) -> None:
+        """What an answer means for the voice and the microphone."""
+        if kind == "quiet":
+            self.speaker.stop()
+        elif self.store.get("speak") and say:
+            self.speaker.rate = self.store.get("voice_rate")
+            self.speaker.say(say)
+        if kind in ("sleep", "wake"):
+            self.ears.turn(kind == "wake")
+        if kind == "exit":
+            self.ears.turn(False)
+            threading.Timer(1.8, self.events.put, ({"type": "quit"},)).start()
 
-    def _overheard(self, text: str) -> None:
-        called, rest = strip_wake(text, self.brain.name)
-        if not called:
-            return
-        if rest:
-            self._command(rest)
-        else:
-            self.speaker.say("Yes?")
-            time.sleep(0.7)
-            self._listen()
-
-    def _show(self, state: str, message: str | None = None) -> None:
+    def _show(self, state: str, message: str | None = None, quiet: bool = False) -> None:
         """Change what the bar shows. Safe to call from any thread."""
-        self.events.put({"type": "state", "state": state, "message": message})
+        self.events.put({"type": "state", "state": state, "message": message, "quiet": quiet})
 
     def _hotkey(self) -> None:
         """Ctrl+Alt+V starts listening from anywhere."""
@@ -313,31 +304,30 @@ class Bar:
                 self.away_since = time.monotonic()
                 self._open(6)
         elif kind == "state":
-            self.state = event["state"]
-            if event["message"] is not None:
-                self.message = event["message"]
-            if self.state != "idle" or self.message:
-                self._open()
+            if event["quiet"]:  # only the colour changes while somebody speaks
+                if self.state != "thinking":
+                    self.state = event["state"]
+                    self._ring()
+                return
+            self.state, self.message = event["state"], event["message"] or ""
+            self._open()
             self._layout()
         elif kind == "hotkey":
-            if self.visible:
-                self.hub.notify({"type": "listen"})
-            else:
-                self.away_since = 0
-                self._open()
-                self.talk()
+            self._open()
+            self.talk()
         elif kind == "reminder":
             self.message = event["text"]
-            if not self.visible:
-                self.root.bell()
-                if self.store.get("speak"):
-                    self.speaker.say(event["text"])
-                self._open(20)
+            self.root.bell()
+            if self.store.get("speak"):
+                self.speaker.say(event["text"])
+            self._open(20)
             self._layout()
         elif kind == "settings":
             self._layout()
         elif kind == "said":
             self.message = event["text"]
+            if event["aloud"]:
+                self._act(event["kind"], event["say"])
             if not self.small:
                 self._layout()
         elif kind == "quit":
@@ -356,12 +346,19 @@ class Bar:
             pass
         except Exception:
             log.exception("The bar could not handle an event")
-        if self.state == "idle" and self.speaker.busy.is_set():
+        resting = "ready" if self.ears.on else "idle"
+        if self.speaker.busy.is_set() and self.state in ("idle", "ready"):
             self.state = "speaking"
-        elif self.state == "speaking" and not self.speaker.busy.is_set():
+        elif self.state == "speaking" and not self.speaker.busy.is_set() or self.state in ("idle", "ready") and self.state != resting:
+            self.state = resting
+            self._ring()
+        elif self.state == "listening" and not self.ears.on:
             self.state = "idle"
             self._ring()
-        wanted = self._wanted() or self.state in ("listening", "thinking") and not self.visible
+        if self.told != (now := (self.ears.on, self.state)):
+            self.told = now
+            self.hub.notify({"type": "voice", "on": self.ears.on, "state": self.state})
+        wanted = self._wanted() or self.state == "thinking" and not self.visible
         if wanted != self.shown:
             self.shown = wanted
             if wanted:
@@ -371,7 +368,7 @@ class Bar:
             else:
                 self._stop_typing()
                 self.root.withdraw()
-        if self.state != "idle" or self.typing or self._pressed:
+        if self.state in ("thinking", "speaking") or self.typing or self._pressed:
             self.open_until = max(self.open_until, time.monotonic() + STAYS_OPEN)
         elif not self.small and time.monotonic() > self.open_until:
             self._resize(True)

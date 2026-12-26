@@ -30,7 +30,7 @@ def did(monkeypatch):
         return lambda *values, **named: (actions.append((kind, *values)), result)[1]
 
     monkeypatch.setattr(web, "open_url", record("url"))
-    monkeypatch.setattr(web, "open_later", lambda find: actions.append(("later",)))
+    monkeypatch.setattr(web, "open_later", lambda find, opens=None: actions.append(("later",)))
     monkeypatch.setattr(web, "look_up", record("look_up", None))
     monkeypatch.setattr(files, "show", record("show"))
     monkeypatch.setattr(windows, "open_app", record("app"))
@@ -39,7 +39,11 @@ def did(monkeypatch):
     monkeypatch.setattr(windows, "keys", record("keys", "Notes"))
     monkeypatch.setattr(windows, "write", record("write", "Notes"))
     monkeypatch.setattr(windows, "open_whatsapp", lambda address: False)
-    monkeypatch.setattr(windows, "wait_for_app", lambda name, before: True)
+    monkeypatch.setattr(windows, "wait_for_app", lambda name, before: 1)
+    monkeypatch.setattr(windows, "explorer_folder", lambda: None)
+    monkeypatch.setattr(windows, "front_page", lambda: "")
+    monkeypatch.setattr(windows, "find_tab", lambda name: False)
+    monkeypatch.setattr(windows, "go_to", lambda url: actions.append(("url", url)) or True)
     monkeypatch.setattr(windows, "power", record("power"))
     monkeypatch.setattr(windows, "close_tab", record("close_tab"))
     monkeypatch.setattr(windows, "close_app", lambda name: (actions.append(("close_app", name)), int(name == "notepad"))[1])

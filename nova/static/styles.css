@@ -3,14 +3,14 @@
 :root {
   --bg: #e9edfb; --surface: #ffffff; --raised: #f3f5fd; --line: #ccd4f0; --text: #121a3a; --muted: #56618f;
   --brand: #0a6aa8; --brand-text: #ffffff; --sun: #4fc3ff; --sun-text: #04263d; --link: #0a6aa8;
-  --listen: #d8432b; --think: #7a3fc4; --speak: #0d7f58; --idle: #0a6aa8; --bad: #b4281c; --code: #f3f5fd;
+  --listen: #0a7cc4; --think: #7a3fc4; --speak: #0d7f58; --idle: #0a6aa8; --bad: #b4281c; --code: #f3f5fd;
   --rail: #121a3a; --rail-text: #c5cdf0; --k1: #8a1fa8; --k2: #0a6b4b; --k3: #a83a00; --k4: #1c5fc4;
   color-scheme: light;
 }
 [data-theme="dark"] {
   --bg: #0d1430; --surface: #151e44; --raised: #1c2754; --line: #2c3a78; --text: #eef1ff; --muted: #a3afdf;
   --brand: #4fc3ff; --brand-text: #04263d; --link: #a9bcff; --idle: #4fc3ff;
-  --listen: #ff7a66; --think: #c3a2ff; --speak: #6fe3b4; --bad: #ff9c8d; --code: #0a1028;
+  --listen: #4fc3ff; --think: #c3a2ff; --speak: #6fe3b4; --bad: #ff9c8d; --code: #0a1028;
   --rail: #090e24; --rail-text: #a3afdf; --k1: #d7a5ff; --k2: #7fe0b5; --k3: #ffb37a; --k4: #8fb6ff;
   color-scheme: dark;
 }
@@ -91,7 +91,7 @@ kbd { font: 600 .82em "Cascadia Code", Consolas, monospace; padding: .1em .4em; 
 .line.me { align-self: flex-end; max-width: 85%; background: var(--raised); border: 1px solid var(--line); border-radius: 16px 16px 4px 16px; padding: .45rem .9rem; }
 .line.nova { display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; justify-items: start; }
 .line.nova > .text, .line.nova > .line, .line.nova > .days { width: 100%; min-width: 0; }
-.line.bad { border-left: 3px solid var(--listen); padding-left: 12px; }
+.line.bad { border-left: 3px solid var(--bad); padding-left: 12px; }
 .composer { display: flex; gap: 8px; padding: 14px; border-top: 1px solid var(--line); }
 .composer .button { width: 46px; padding: 0; flex: none; }
 

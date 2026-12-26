@@ -37,6 +37,7 @@ class Hub:
         self.pages: dict[WebSocket, bool] = {}  # page: whether it is in view
         self.loop: asyncio.AbstractEventLoop | None = None
         self.listeners: list = []  # the bar's callback
+        self.ears = self.speaker = None  # the microphone and the voice of the bar
 
     def notify(self, event: dict) -> None:
         """Tell everyone. Can be called from any thread."""
@@ -58,7 +59,13 @@ class Hub:
 
 class Say(BaseModel):
     text: str = Field(max_length=2000)
+    aloud: bool = False  # the bar reads the answer out
     extra: str = Field("", max_length=30_000)
+
+
+class Listening(BaseModel):
+    on: bool | None = None  # None switches it
+    quiet: bool = False  # only stop talking
 
 
 class Words(BaseModel):
@@ -163,10 +170,20 @@ def create_app(store: Store, on_exit=lambda: None, launch_command: str = "") -> 
     def say(body: Say):
         reply = brain.handle(body.text, body.extra)
         for listener in hub.listeners:
-            listener({"type": "said", "text": reply.say or reply.show})
+            listener({"type": "said", "text": reply.say or reply.show, "say": reply.say, "kind": reply.kind, "aloud": body.aloud})
         if reply.kind == "exit":
             threading.Timer(1.5, on_exit).start()
         return asdict(reply)
+
+    @app.post("/api/voice")
+    def voice(body: Listening):
+        """Start or pause the microphone of the bar, which also hears while other windows are in front."""
+        if not hub.ears:
+            raise HTTPException(404, "The bar is not running.")
+        hub.speaker.stop()
+        if not body.quiet:
+            hub.ears.turn(not hub.ears.on if body.on is None else body.on)
+        return {"on": hub.ears.on}
 
     @app.get("/api/history")
     def history():
@@ -232,7 +249,7 @@ def create_app(store: Store, on_exit=lambda: None, launch_command: str = "") -> 
 
     @app.post("/api/folder/arrange")
     def arrange(body: Place):
-        planned = files.plan(Path(body.path), "date" if body.by == "date" else "type")
+        planned = files.plan(Path(body.path), body.by if body.by in ("date", "name") else "type")
         return asdict(brain.offer_arrange(planned)) | {"plan": planned}
 
     @app.post("/api/folder/undo")
@@ -266,7 +283,7 @@ def create_app(store: Store, on_exit=lambda: None, launch_command: str = "") -> 
 
     @app.get("/api/settings")
     def settings():
-        return store.public_settings() | {"version": __version__, "windows": windows.WINDOWS, "ai_models": ai.MODELS, "ai_key_page": ai.KEY_PAGE}
+        return store.public_settings() | {"version": __version__, "windows": windows.WINDOWS, "ears": bool(hub.ears), "listening": bool(hub.ears and hub.ears.on), "ai_models": ai.MODELS, "ai_key_page": ai.KEY_PAGE}
 
     @app.put("/api/settings")
     def change(body: dict):

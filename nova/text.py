@@ -73,9 +73,9 @@ def digits(text: str) -> str:
 
 
 POLITE = re.compile(
-    r"^(?:(?:please|kindly|ok|okay|now|so|just)\s+|"
+    r"^(?:(?:please|kindly|ok|okay|now|so|just|and|then|also|hey|bro|um|uh|yeah|yes|hello|hi)[\s,]+(?=\w+ \w|open|close|play|pause|stop)|"
     r"(?:can|could|would|will) you (?:please )?|"
-    r"i (?:want|need|would like) (?:you )?to (?!know\b|learn\b|be\b)|i'd like (?:you )?to )",
+    r"i (?:want|need|would like) (?:you )?to (?!know\b|learn\b|be\b)|i'd like (?:you )?to |(?:let's|let us) |go and |go ahead and )",
     re.I,
 )
 
@@ -86,7 +86,9 @@ def tidy(text: str, name: str = "Nova") -> str:
     text = strip_wake(text, name)[1]
     while (shorter := POLITE.sub("", text)) != text:
         text = shorter
-    text = re.sub(r"[\s,]+(?:please|for me|for me please|right now)[.!?]*$", "", text, flags=re.I)
+    if match := re.fullmatch(rf"((?:close|exit|quit|stop|shut down|good ?bye|bye)(?: the)?) {re.escape(name)}((?: app| application)?)[.!]*", text, re.I):
+        return f"{match[1]} nova{match[2]}"
+    text = re.sub(rf"(?:[\s,]+(?:please|for me|right now|quickly|{re.escape(name)}))+[.!?]*$", "", text, flags=re.I)
     return re.sub(r"(?<=[\w)])[.?!]+$", "", text).strip()
 
 

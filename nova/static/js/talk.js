@@ -21,8 +21,8 @@ function hintText() {
   if (!hint) return;
   const name = state.settings.assistant_name;
   const text = {
-    listening: ['Listening. Speak now.'], thinking: ['One moment…'], speaking: ['Press ', el('kbd', {}, 'Esc'), ' to stop me.'],
-    idle: state.settings.hands_free ? [`Say “Hey ${name}” and your command.`] : ['Click the circle or press ', el('kbd', {}, 'Space'), ' to speak.'],
+    listening: voice.shared ? ['I keep listening. Just speak, also in other windows. Click the circle to pause.'] : ['Listening. Speak now.'], thinking: ['One moment…'], speaking: ['Press ', el('kbd', {}, 'Esc'), ' to stop me.'],
+    idle: voice.shared ? ['Click the circle once, and I keep listening.'] : state.settings.hands_free ? [`Say “Hey ${name}” and your command.`] : ['Click the circle or press ', el('kbd', {}, 'Space'), ' to speak.'],
   }[voice.state];
   hint.replaceChildren(...text);
 }
@@ -33,20 +33,28 @@ export async function command(text, { extra = '', quiet = false } = {}) {
   voice.hush();
   add('me', text);
   headlineText(text);
-  voice.set('thinking');
+  if (!voice.shared) voice.set('thinking');
   let reply;
   try {
-    reply = await api('say', 'POST', { text, extra });
+    reply = await api('say', 'POST', { text, extra, aloud: voice.shared && !quiet });
   } catch (error) {
     reply = { say: error.message, show: '', kind: 'error', data: {}, ok: false };
   }
   add('nova', reply.show || reply.say, reply);
   headlineText(reply.say || greeting());
-  if (reply.kind === 'quiet' || quiet) voice.set('idle');
+  if (voice.shared) { /* the bar speaks and goes on listening */ }
+  else if (reply.kind === 'quiet' || quiet) voice.set('idle');
   // A question is followed by listening, so that "yes" needs no click.
   else voice.say(reply.say, () => reply.kind === 'confirm' && voice.able && document.visibilityState === 'visible' && voice.listen());
   if (reply.kind !== 'quiet' && !lines && !quiet) document.querySelector('#toasts').append(briefly(reply.say));
   return reply;
+}
+
+/** Something that was said to the bar. */
+export function exchange({ said, reply }) {
+  add('me', said);
+  add('nova', reply.show || reply.say, reply);
+  if (headline) headlineText(reply.say || reply.show || greeting());
 }
 
 function briefly(text) {
@@ -116,7 +124,7 @@ export function talk(view) {
   view.append(el('div.talk', {},
     el('section.stage', { ariaLabel: 'Speak' },
       el('div.stage-middle', {},
-        el('button.dial', { type: 'button', ariaLabel: 'Speak a command', onclick: () => voice.state === 'listening' ? voice.stop() : voice.state === 'speaking' ? voice.hush() : voice.listen() }, canvas),
+        el('button.dial', { type: 'button', ariaLabel: 'Speak a command', onclick: () => voice.toggle() }, canvas),
         headline, hint),
       el('div.try', {}, ideas.map(idea => el('button', { type: 'button', onclick: () => command(idea) }, idea)))),
     el('section.log', { ariaLabel: 'Conversation' },
@@ -139,6 +147,7 @@ export function talk(view) {
   let before = '';
   const changed = () => {
     hintText();
+    if (voice.shared) return;
     if (voice.state === 'listening') { before = headline.textContent; headlineText('I’m listening…'); }
     else if (headline.textContent === 'I’m listening…') headlineText(before);
   };

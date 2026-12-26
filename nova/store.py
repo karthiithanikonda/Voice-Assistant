@@ -17,7 +17,8 @@ DEFAULTS = {
     "language": "en-IN",
     "speak": True,
     "voice_rate": 1.0,
-    "hands_free": False,
+    "hands_free": False,  # start listening when the assistant starts
+    "name_only": False,  # answer only to the assistant's name
     "bar_mode": "always",  # always, away: page not in view, closed: tab closed, off: never
     "theme": "dark",
     "ai_model": "gemini-3.8-flash",
