@@ -29,11 +29,13 @@ if WINDOWS:
     user32.GetWindowTextW.argtypes = user32.GetClassNameW.argtypes = [wintypes.HWND, wintypes.LPWSTR, ctypes.c_int]
     user32.GetWindowThreadProcessId.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.DWORD)]
     user32.PostMessageW.argtypes = [wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM]
+    user32.SetWindowPos.argtypes = [wintypes.HWND, wintypes.HWND, *[ctypes.c_int] * 4, wintypes.UINT]
     user32.keybd_event.argtypes = [wintypes.BYTE, wintypes.BYTE, wintypes.DWORD, ctypes.c_size_t]
     kernel32.OpenProcess.restype = wintypes.HANDLE
     kernel32.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
     kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
     kernel32.QueryFullProcessImageNameW.argtypes = [wintypes.HANDLE, wintypes.DWORD, wintypes.LPWSTR, ctypes.POINTER(wintypes.DWORD)]
+    ctypes.windll.dwmapi.DwmGetWindowAttribute.argtypes = [wintypes.HWND, wintypes.DWORD, ctypes.c_void_p, wintypes.DWORD]
     _EnumProc = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
 
 # Apps that are part of Windows. The rest come from the Start menu.
@@ -137,7 +139,7 @@ def windows() -> list[dict]:
 
     def visit(handle, _):
         length = user32.GetWindowTextLengthW(handle)
-        if user32.IsWindowVisible(handle) and length:
+        if user32.IsWindowVisible(handle) and length and not _cloaked(handle):
             title, kind = ctypes.create_unicode_buffer(length + 1), ctypes.create_unicode_buffer(256)
             user32.GetWindowTextW(handle, title, length + 1)
             user32.GetClassNameW(handle, kind, 256)
@@ -149,6 +151,13 @@ def windows() -> list[dict]:
 
     user32.EnumWindows(_EnumProc(visit), 0)
     return found
+
+
+def _cloaked(handle) -> bool:
+    """Store apps that sleep, and windows on another desktop, count as visible although nobody sees them."""
+    cloaked = wintypes.DWORD()
+    ctypes.windll.dwmapi.DwmGetWindowAttribute(handle, 14, ctypes.byref(cloaked), 4)
+    return bool(cloaked.value)
 
 
 def _program(process: int) -> str:
@@ -210,9 +219,11 @@ def close_browsers() -> int:
 
 KEYS = {
     "ctrl": 0x11, "shift": 0x10, "alt": 0x12, "win": 0x5B, "tab": 0x09, "w": 0x57, "t": 0x54, "d": 0x44, "left": 0x25, "right": 0x27,
+    "up": 0x26, "down": 0x28, "home": 0x24, "end": 0x23, "page_up": 0x21, "page_down": 0x22, "enter": 0x0D, "escape": 0x1B, "space": 0x20,
+    "backspace": 0x08, "delete": 0x2E, "a": 0x41, "c": 0x43, "s": 0x53, "v": 0x56, "x": 0x58, "f5": 0x74, "f11": 0x7A, "plus": 0xBB, "minus": 0xBD,
     "printscreen": 0x2C, "mute": 0xAD, "volume_down": 0xAE, "volume_up": 0xAF, "next": 0xB0, "previous": 0xB1, "play_pause": 0xB3,
 }  # fmt: skip
-EXTENDED = {"win", "left", "right", "printscreen", "mute", "volume_down", "volume_up", "next", "previous", "play_pause"}
+EXTENDED = {"win", "left", "right", "up", "down", "home", "end", "page_up", "page_down", "delete", "printscreen", "mute", "volume_down", "volume_up", "next", "previous", "play_pause"}
 
 
 def press(*names: str) -> None:
@@ -225,6 +236,8 @@ def press(*names: str) -> None:
 
 
 def _bring_forward(handle) -> bool:
+    if user32.GetForegroundWindow() == handle:
+        return True  # pressing Alt here would open the program's menu
     if user32.IsIconic(handle):
         user32.ShowWindow(handle, 9)
     # Windows only lets the last program that had input change the front window, so press Alt first.
@@ -282,6 +295,111 @@ def close_front_window() -> str | None:
     return None
 
 
+# Working in the window in front
+
+
+class _Key(ctypes.Structure):
+    _fields_ = [
+        ("code", ctypes.c_ushort), ("scan", ctypes.c_ushort), ("flags", ctypes.c_uint32), ("time", ctypes.c_uint32), ("extra", ctypes.c_size_t),
+    ]  # fmt: skip
+
+
+class _KeyOrMouse(ctypes.Union):
+    _fields_ = [("key", _Key), ("mouse", ctypes.c_byte * 32)]  # the largest member decides the size Windows expects
+
+
+class _Input(ctypes.Structure):
+    _fields_ = [("type", ctypes.c_uint32), ("data", _KeyOrMouse)]
+
+
+def front_window() -> dict | None:
+    """The window the student works in: the front one, or the next one when our own page or bar is in front."""
+    seen = [
+        window for window in windows()
+        if PAGE_TITLE not in window["title"] and not user32.IsIconic(window["handle"]) and window["program"] not in ("textinputhost.exe", "shellexperiencehost.exe")
+    ]  # fmt: skip
+    front = foreground()
+    return next((window for window in seen if window["handle"] == front), seen[0] if seen else None)
+
+
+def foreground():
+    return user32.GetForegroundWindow() if WINDOWS else None
+
+
+def keys(*names: str) -> str | None:
+    """Press a shortcut in the front window. Returns the window's title."""
+    window = front_window()
+    if not window or not _bring_forward(window["handle"]):
+        return None
+    press(*names)
+    return window["title"]
+
+
+def write(text: str) -> str | None:
+    """Type text in the front window, in any language. Returns the window's title."""
+    window = front_window()
+    if not window or not _bring_forward(window["handle"]):
+        return None
+    raw = text.encode("utf-16-le")
+    for at in range(0, len(raw), 2):
+        if user32.GetForegroundWindow() != window["handle"]:
+            break  # the student moved to another window, so stop typing
+        letter = int.from_bytes(raw[at : at + 2], "little")
+        strokes = (_Input * 2)()
+        for stroke, flags in zip(strokes, (4, 6), strict=True):  # a Unicode letter: down, then up
+            stroke.type, stroke.data.key.scan, stroke.data.key.flags = 1, letter, flags
+        user32.SendInput(2, strokes, ctypes.sizeof(_Input))
+        time.sleep(0.005)
+    return window["title"]
+
+
+def wait_for_new_window(before, seconds: float = 6) -> None:
+    """Give an app that was just opened time to come to the front."""
+    stop = time.monotonic() + seconds
+    while WINDOWS and time.monotonic() < stop and foreground() in (before, None, 0):
+        time.sleep(0.1)
+    time.sleep(0.7)
+
+
+def resize_window(bigger: bool) -> str | None:
+    window = front_window()
+    if window:
+        user32.ShowWindow(window["handle"], 3 if bigger else 6)
+    return window["title"] if window else None
+
+
+def switch_to(spoken: str) -> str | None:
+    """Bring an open window to the front by its app or title."""
+    name = re.sub(r"^(?:the|my) |\s+(?:app|application|program|window|tab)$", "", spoken.lower().strip())
+    found = [window for window in windows() if matches_app(window, name)] or [window for window in windows() if _clean(name) and _clean(name) in _clean(window["title"])]
+    return found[0]["title"] if found and _bring_forward(found[0]["handle"]) else None
+
+
+def selected_text() -> str:
+    """Copy what is selected in the front window. Returns nothing when nothing is selected."""
+    if not WINDOWS:
+        return ""
+    before = user32.GetClipboardSequenceNumber()
+    keys("ctrl", "c")
+    time.sleep(0.4)
+    if user32.GetClipboardSequenceNumber() == before:
+        return ""
+    command = "[Console]::OutputEncoding=[Text.Encoding]::UTF8; Get-Clipboard -Raw"
+    done = subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-Command", command], capture_output=True, timeout=10, creationflags=HIDDEN)
+    return done.stdout.decode("utf-8", "replace").strip()
+
+
+def open_whatsapp(address: str) -> bool:
+    """Open a whatsapp: address in the WhatsApp app, when it is installed."""
+    if not WINDOWS or not address.startswith("whatsapp:") or not any("whatsapp" in name for name in start_menu()):
+        return False
+    try:
+        os.startfile(address)
+        return True
+    except OSError:
+        return False
+
+
 # Sound, screen and power
 
 
@@ -320,6 +438,16 @@ def battery() -> tuple[int, bool] | None:
     if not WINDOWS or not kernel32.GetSystemPowerStatus(ctypes.byref(status)) or status.percent > 100:
         return None
     return status.percent, status.line == 1
+
+
+class _Memory(ctypes.Structure):
+    _fields_ = [("size", ctypes.c_uint32), ("load", ctypes.c_uint32), *[(f"part{number}", ctypes.c_uint64) for number in range(7)]]
+
+
+def memory_used() -> int | None:
+    """How much of the memory is in use, in percent."""
+    status = _Memory(size=ctypes.sizeof(_Memory))
+    return status.load if WINDOWS and kernel32.GlobalMemoryStatusEx(ctypes.byref(status)) else None
 
 
 def screenshot() -> bool:

@@ -5,22 +5,58 @@ that returns None passes the command on. Questions that no rule knows go to Gemi
 """
 
 import logging
+import random
 import re
 import threading
 import time
 from collections.abc import Callable
 from datetime import datetime, timedelta
 from pathlib import Path
+from urllib.parse import quote, urlencode
 
 from . import ai, clock, files, knowledge, maths, web, windows
 from .store import Store, now
 from .text import Reply, digits, plain, strip_wake, tidy
 
 log = logging.getLogger("nova.brain")
-VERBS = r"(?:open|close|play|search|set|remind|add|take|show|mute|unmute|increase|decrease|create|make|arrange|start|launch|visit|go to|turn|google|tell|minimi[sz]e|lock|pause)"
+VERBS = r"(?:open|close|play|search|set|remind|add|take|show|mute|unmute|increase|decrease|create|make|arrange|start|launch|visit|go to|turn|google|tell|minimi[sz]e|maximi[sz]e|lock|pause|type|write|press|scroll|switch|read|translate|send|refresh|copy|paste|give|brief)"
+# What follows these words belongs to them, even when it contains "and open".
+WRITES = r"(?:type|write|send|compose|translate|email)"
 YES = r"yes|yeah|yep|yes please|sure|confirm|do it|go ahead|okay do it|ok do it|yes do it|haan|avunu"
 NO = r"no|nope|cancel|cancel it|stop|don't|do not|don't do it|never mind|nevermind|leave it"
 FRONT = r"(?:this|the|current|that)(?: current)?"
+LANGUAGES = {
+    "telugu": "te", "hindi": "hi", "english": "en", "tamil": "ta", "kannada": "kn", "malayalam": "ml", "marathi": "mr", "bengali": "bn",
+    "gujarati": "gu", "urdu": "ur", "punjabi": "pa", "french": "fr", "german": "de", "spanish": "es", "japanese": "ja", "korean": "ko",
+    "chinese": "zh-CN", "arabic": "ar", "sanskrit": "sa",
+}  # fmt: skip
+THIS = r"(?: (?:this|it|that|the|my))?"
+SHORTCUTS = [
+    (r"(?:scroll|page|go) down(?: more| a bit| a little)?", ("page_down",), "Scrolling down."),
+    (r"(?:scroll|page|go) up(?: more| a bit| a little)?", ("page_up",), "Scrolling up."),
+    (r"(?:scroll|go) (?:up )?to (?:the )?(?:top|start|beginning)(?: of the page)?", ("ctrl", "home"), "This is the top."),
+    (r"(?:scroll|go) (?:down )?to (?:the )?(?:bottom|end)(?: of the page)?", ("ctrl", "end"), "This is the end."),
+    (r"(?:open )?(?:an? )?(?:new|another) tab", ("ctrl", "t"), "New tab."),
+    (r"(?:go to |switch to |open )?(?:the )?next tab", ("ctrl", "tab"), "Next tab."),
+    (r"(?:go to |switch to |open )?(?:the )?previous tab", ("ctrl", "shift", "tab"), "Previous tab."),
+    (r"(?:reopen|open)(?: the)? (?:last |closed )+tab(?: again)?", ("ctrl", "shift", "t"), "Opened it again."),
+    (r"go back(?: (?:one|a|to the (?:last|previous)) page)?|previous page", ("alt", "left"), "Going back."),
+    (r"go forward|next page", ("alt", "right"), "Going forward."),
+    (rf"(?:refresh|reload){THIS}(?: (?:page|tab|website|site))?", ("f5",), "Refreshed."),
+    (rf"copy{THIS}(?: text)?", ("ctrl", "c"), "Copied."),
+    (rf"paste{THIS}(?: text)?(?: here)?", ("ctrl", "v"), "Pasted."),
+    (rf"cut{THIS}(?: text)?", ("ctrl", "x"), "Cut."),
+    (r"select (?:all|everything)(?: the text)?", ("ctrl", "a"), "Selected everything."),
+    (rf"save{THIS}(?: (?:file|document|page|work))?", ("ctrl", "s"), "Saving."),
+    (r"(?:press |hit )(?:the )?enter(?: key)?", ("enter",), "Okay."),
+    (r"(?:press |hit )(?:the )?(?:escape|esc)(?: key)?", ("escape",), "Okay."),
+    (r"(?:press |hit )(?:the )?space(?: ?bar)?(?: key)?", ("space",), "Okay."),
+    (r"(?:press |hit )(?:the )?tab(?: key)?", ("tab",), "Okay."),
+    (r"(?:press |hit )(?:the )?backspace(?: key)?", ("backspace",), "Okay."),
+    (r"zoom in(?: more)?", ("ctrl", "plus"), "Zooming in."),
+    (r"zoom out(?: more)?", ("ctrl", "minus"), "Zooming out."),
+    (r"(?:make (?:it |this )?)?full ?screen|(?:exit|leave) full ?screen", ("f11",), "Okay."),
+]
 GONE = "I could not do that. It only works on Windows."
 
 
@@ -30,6 +66,7 @@ class Brain:
         self.notify = notify  # tells the page and the bar about changes
         self._pending: tuple[float, str, Callable[[], Reply]] | None = None
         self._lock = threading.Lock()
+        self._opened: tuple[float, object] = (0, None)  # when an app or page was opened, and the window that was in front
         self._rules = [(re.compile(pattern, re.I), getattr(self, name)) for pattern, name in RULES]
 
     # Entry point
@@ -94,6 +131,10 @@ class Brain:
         """'open YouTube and play a song' is two commands, but a reminder or note is one."""
         if not re.match(VERBS + r"\b", text, re.I) or re.match(r"(?:remind|add|take a note|note|set a reminder)\b", text, re.I):
             return [text]
+        if re.match(WRITES + r"\b", text, re.I):
+            return [text]
+        if last := re.search(rf"\s*(?:,|\band then\b|\bthen\b|\band\b)\s+(?={WRITES}\b)", text, re.I):
+            return [*self._split(text[: last.start()]), text[last.end() :]]
         parts = re.split(rf"\s*(?:,|\band then\b|\band also\b|\bthen\b|\band\b)\s+(?={VERBS}\b)", text, flags=re.I)[:4]
         if len(parts) == 2 and (first := re.fullmatch(r"(?:open|go to|launch|start) (.+)", parts[0], re.I)):
             site = web.site_name(first[1])
@@ -173,9 +214,10 @@ class Brain:
         examples = [
             "open YouTube", "play Naatu Naatu", "close YouTube", "play movie Interstellar", "open downloads", "arrange downloads",
             "solve x squared minus 5x plus 6 equals 0", "what is flexbox", "remind me to study at 6 pm", "weather in Guntur",
+            "brief me", "news about cricket", "open Notepad and type hello", "scroll down", "switch to Chrome", "write an email about leave",
         ]  # fmt: skip
         return Reply(
-            "I can open and close websites and apps, play songs and movies, arrange your folders, solve maths, explain code, and keep your reminders and notes.",
+            "I can open and close websites and apps, play songs and movies, type for you, tell the news, arrange your folders, solve maths, explain code, and keep your reminders and notes.",
             "Try saying one of these:\n\n" + "\n".join(f"- {example}" for example in examples), "help",
         )  # fmt: skip
 
@@ -337,11 +379,13 @@ class Brain:
     def _visit(self, url: str, name: str) -> Reply:
         shown = name if "." in name else name.title() if name.islower() and len(name) > 3 else name
         shown = {"youtube": "YouTube", "github": "GitHub", "linkedin": "LinkedIn", "whatsapp": "WhatsApp", "chatgpt": "ChatGPT", "imdb": "IMDb"}.get(name.lower(), shown)
+        self._opened = (time.monotonic(), windows.foreground())
         opened = web.open_url(url)
         return Reply(f"Opening {shown}." if opened else f"I could not open {shown}.", kind="open", data={"url": url}, ok=opened)
 
     def _launch(self, app: tuple[str, str]) -> Reply:
         name = app[0].title() if app[0].islower() else app[0]
+        self._opened = (time.monotonic(), windows.foreground())
         opened = windows.open_app(app[1])
         return Reply(f"Opening {name}." if opened else GONE, kind="open", ok=opened)
 
@@ -595,6 +639,119 @@ class Brain:
         done = windows.lock()
         return Reply("Locking the computer." if done else GONE, ok=done)
 
+    # Working in the window in front
+
+    def _settle(self) -> None:
+        """After 'open Notepad and type hello', wait until Notepad is there."""
+        when, before = self._opened
+        if time.monotonic() - when < 5:
+            windows.wait_for_new_window(before)
+        self._opened = (0, None)
+
+    def type_text(self, match) -> Reply:
+        self._settle()
+        done = windows.write(match["what"])
+        return Reply("Typed." if done else "I could not find a window to type in.", kind="typed", ok=bool(done))
+
+    def shortcut(self, match) -> Reply | None:
+        text = match[0].lower()
+        for pattern, names, said in SHORTCUTS:
+            if re.fullmatch(pattern, text):
+                self._settle()
+                done = windows.keys(*names)
+                return Reply(said if done else "I could not find a window for that.", ok=bool(done))
+        return None
+
+    def resize(self, match) -> Reply:
+        bigger = match[0].lower().startswith("max")
+        done = windows.resize_window(bigger)
+        return Reply(("Maximised." if bigger else "Minimised.") if done else "I could not find a window for that.", ok=bool(done))
+
+    def switch(self, match) -> Reply:
+        title = windows.switch_to(match["what"])
+        return Reply(f"Here is {match['what']}." if title else f"I could not find {match['what']} open.", ok=bool(title))
+
+    def read_selection(self, match) -> Reply:
+        text = windows.selected_text()
+        if not text:
+            return Reply("Select some text first, and then ask me to read it.", ok=False)
+        return Reply(plain(text, 3000), text[:3000], "read")
+
+    # Messages. The student always presses Send.
+
+    def whatsapp(self, match) -> Reply:
+        text = quote(match["what"] or "")
+        if not windows.open_whatsapp(f"whatsapp://send?text={text}"):
+            web.open_url(f"https://web.whatsapp.com/send?text={text}")
+        return Reply("I wrote it in WhatsApp. Choose the person and press send.", kind="open")
+
+    def email(self, match) -> Reply:
+        found = match.groupdict()
+        to = re.sub(r"\s+", "", re.sub(r"\s+at\s+", "@", re.sub(r"\s+dot\s+", ".", found.get("to") or "")))
+        known = bool(re.fullmatch(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+", to))
+        parts = {"to": to.lower() if known else "", "su": (found.get("subject") or "").capitalize(), "body": found.get("body") or ""}
+        web.open_url("https://mail.google.com/mail/?view=cm&fs=1&" + urlencode({key: value for key, value in parts.items() if value}))
+        return Reply("The email is open in Gmail. Check it and press send." if known else "The email is open in Gmail. Add the address, check it and press send.", kind="open")
+
+    def translate(self, match) -> Reply | None:
+        code = LANGUAGES.get(match["language"].lower())
+        if not code:
+            return None
+        web.open_url("https://translate.google.com/?" + urlencode({"sl": "auto", "tl": code, "text": match["what"], "op": "translate"}))
+        return Reply(f"Here it is in {match['language'].title()}.", kind="open")
+
+    # News, the day and small things
+
+    def news(self, match) -> Reply:
+        topic = re.sub(r"^(?:the|today's|latest)\s+|\s+(?:today|now)$", "", match["what"] or "", flags=re.I).strip()
+        try:
+            found = web.news("" if topic.lower() in ("today", "now", "india") else topic)
+        except (web.httpx.HTTPError, SyntaxError):  # a page that is not XML is a SyntaxError
+            return Reply("I could not reach the news. Please check the internet connection.", kind="error", ok=False)
+        if not found:
+            return Reply(f"I found no news about {topic}.", ok=False)
+        said = ". ".join(item["title"].rstrip(".") for item in found[:3])
+        return Reply(f"Here is the news. {said}.", "\n".join(f"- [{re.sub(r'[\[\]]', '', item['title'])}]({item['url']}) ({item['source']})" for item in found), "news")
+
+    def briefing(self, match) -> Reply:
+        moment, name = datetime.now(), self.store.get("user_name")
+        part = "morning" if moment.hour < 12 else "afternoon" if moment.hour < 17 else "evening"
+        lines = [f"Good {part}{f', {name}' if name else ''}. It is {moment:%A}, {moment.day} {moment:%B}."]
+        try:
+            if report := web.weather(self.store.get("city") or "Hyderabad"):
+                lines.append(f"It is {report['temperature']} degrees in {report['city']} with {report['sky']}.")
+        except (web.httpx.HTTPError, LookupError, ValueError):
+            pass
+        tasks = self.store.rows("SELECT text FROM tasks WHERE done = 0 ORDER BY id")
+        lines.append(f"You have {len(tasks)} task{'s' if len(tasks) != 1 else ''} to do{': ' + ', '.join(row['text'] for row in tasks[:3]) if tasks else ''}.")
+        today = f"{moment:%Y-%m-%d}T23:59:59"
+        for row in self.store.rows("SELECT text, due FROM reminders WHERE fired = 0 AND due <= ? ORDER BY due LIMIT 3", today):
+            lines.append(f"At {datetime.fromisoformat(row['due']):%I:%M %p}: {row['text']}.".replace("At 0", "At "))
+        try:
+            if headlines := web.news(count=2):
+                lines.append("In the news: " + ". ".join(item["title"].rstrip(".") for item in headlines) + ".")
+        except (web.httpx.HTTPError, SyntaxError):
+            pass
+        return Reply(" ".join(lines), "\n\n".join(lines), "briefing")
+
+    def laptop(self, match) -> Reply:
+        free, total = files.disk()
+        parts = [f"{free:.0f} of {total:.0f} gigabytes of storage are free"]
+        if (used := windows.memory_used()) is not None:
+            parts.insert(0, f"{used} percent of the memory is in use")
+        if status := windows.battery():
+            parts.insert(0, f"the battery is at {status[0]} percent")
+        said = ", ".join(parts[:-1]) + (" and " if len(parts) > 1 else "") + parts[-1]
+        return Reply(said[0].upper() + said[1:] + ".")
+
+    def chance(self, match) -> Reply:
+        text = digits(match[0].lower())
+        if "coin" in text:
+            return Reply(random.choice(["Heads.", "Tails."]))
+        limits = sorted(int(number) for number in re.findall(r"\d+", text)[:2])
+        low, high = (1, 6) if "dice" in text or "die" in text else (limits[0], limits[1]) if len(limits) == 2 else (1, limits[0] if limits else 100)
+        return Reply(f"It is {random.randint(low, max(low, high))}.")
+
     def power(self, match) -> Reply:
         text = match[0].lower()
         if re.search(r"\b(?:cancel|stop|don't)\b", text):
@@ -702,7 +859,7 @@ RULES = [
     (r"(?:help|help me|what can you do|what can i (?:say|ask)|show (?:me )?(?:the )?commands)", "help"),
     (r"(?:repeat|repeat that|say (?:that|it) again|what did you say)", "repeat"),
     (r"(?:stop|be quiet|quiet|shut up|stop talking|stop speaking|silence|enough)", "be_quiet"),
-    (r"(?:exit|quit|goodbye|good bye|bye|bye bye|(?:close|exit|quit|stop) (?:the )?(?:assistant|nova|yourself))", "leave"),
+    (r"(?:exit|quit|goodbye|good bye|bye|bye bye|(?:close|exit|quit|stop) (?:the )?(?:assistant|nova|yourself)(?: app| application| completely)?)", "leave"),
     (r"(?:minimi[sz]e yourself|go (?:to )?(?:the )?(?:top|mini mode|small mode)|mini mode|close (?:your|this assistant) (?:page|tab|window)|hide)", "to_bar"),
     # Time
     (r"(?:what(?:'s| is) the time|what time is it|time|tell me the time|current time|the time)(?: now| right now| please)?(?: (?:in|at) (?P<place>.+))?", "time"),
@@ -721,6 +878,21 @@ RULES = [
     (r"(?:mark|tick|check)(?: off)?(?: the)?(?: task)? (?P<what>.+?) (?:as )?(?:done|finished|complete|completed)|(?:complete|finish)(?: the)? task (?P<what2>.+)|i (?:have )?(?:finished|completed|done) (?P<what3>.+)", "finish_task"),
     (r"(?:take|make|write|add|save)(?: an?| the)? (?:quick )?note(?: that| to| saying|:)? (?P<what>.+)|note(?: that| down|:) (?P<what2>.+)|remember that (?P<what3>.+)", "add_note"),
     (r"(?:show|list|read|what are|open)(?: me)?(?: all)?(?: my| the)? notes", "list_notes"),
+    # Working in the window in front
+    (r"type (?:out |this )?(?P<what>.+)|write (?:down )?(?!(?:an?|the|me|some|code|program|down)\b)(?P<what2>.+)", "type_text"),
+    (r"(?:scroll|page|go|press|hit|open|new|next|previous|switch|reopen|refresh|reload|copy|paste|cut|select|save|zoom|full|make|exit|leave)\b.*", "shortcut"),
+    (r"(?:maximi[sz]e|minimi[sz]e)(?: (?:this|the|it))?(?: (?:window|app|page))?", "resize"),
+    (r"(?:switch(?: over)?|go back|change) to (?P<what>.+)", "switch"),
+    (r"read (?:out )?(?:this|it|that|(?:the |this )?(?:selected |highlighted )?(?:text|paragraph|selection))(?: aloud| out| out loud| to me| for me)*", "read_selection"),
+    # Messages
+    (r"(?:send|write|type|open)(?: an?| the)? (?:whats ?app(?: message| text)?|message on whats ?app)(?: to [\w ]+?)?(?:,? (?:saying|that says|that)|:) (?P<what>.+)", "whatsapp"),
+    (r"(?:send|write|compose|draft)(?: an?| the)? (?:e-?mail|mail|gmail)(?: to (?P<to>.+?))?(?: (?:about|regarding|for|on|with (?:the )?subject) (?P<subject>.+?))?(?:,? (?:saying|that says) (?P<body>.+))?", "email"),
+    (r"(?:translate|how (?:do|can) (?:you|i|we) say|what is) (?P<what>.+?) (?:in ?to|to|in) (?P<language>telugu|hindi|english|tamil|kannada|malayalam|marathi|bengali|gujarati|urdu|punjabi|french|german|spanish|japanese|korean|chinese|arabic|sanskrit)", "translate"),
+    # News, the day and small things
+    (r"(?:tell me |show me |read(?: me)? |give me |what(?:'s| is|s) |what are )?(?:the |today's )?(?:latest |top |breaking )?(?:news|headlines)(?: today| now)?(?: (?:about|on|in|of|for) (?P<what>.+))?|(?:tell me |show me |give me |what(?:'s| is) )?(?:the )?(?:latest )?(?!(?:open|close|go|visit|search|find|play|google|start)\b)(?P<what2>\w+(?: \w+)?) news", "news"),
+    (r"brief me|(?:give me |tell me |read )?(?:my |the |a )?(?:daily |morning |today's )?(?:briefing|day plan)|start my day|(?:what(?:'s| is)|how(?:'s| is)) my day(?: look(?:ing)? like| today)?|what do i have today", "briefing"),
+    (r"(?:how(?:'s| is)|check|status of)(?: the| my)? (?:laptop|computer|system|pc)(?: doing| status)?|(?:laptop|computer|system) (?:status|health|report)|(?:what(?:'s| is) )?(?:the |my )?(?:ram|memory) usage", "laptop"),
+    (r"(?:flip|toss)(?: an?| the)? coin|(?:roll|throw)(?: an?| the)? (?:dice|die)|(?:pick|give me|choose|tell me)?(?: ?an?)? ?(?:random )number(?: (?:between|from) .+)?", "chance"),
     # Sound, screen, power
     (r"(?:un)?mute(?: the)?(?: volume| sound| laptop| computer)?|(?:turn |put )?(?:the )?(?:volume|sound) (?:up|down)(?: by .+)?|(?:turn|increase|decrease|reduce|raise|lower|set)(?: up| down)?(?: the)? (?:volume|sound)(?: (?:by|to) .+)?|(?:make it )?(?:louder|quieter|softer)|volume (?:to )?\d+.*", "volume"),
     (r"(?:pause|resume|continue)(?: the)?(?: song| music| video| movie| it)?|play (?:it )?again|(?:play )?(?:the )?(?:next|previous)(?: song| video| track| one)|skip(?: this)?(?: song| video)?|stop (?:the )?(?:song|music|video|movie)", "media"),

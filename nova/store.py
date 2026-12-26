@@ -18,7 +18,7 @@ DEFAULTS = {
     "speak": True,
     "voice_rate": 1.0,
     "hands_free": False,
-    "bar_mode": "away",  # away: page not in view, closed: tab closed, off: never
+    "bar_mode": "always",  # always, away: page not in view, closed: tab closed, off: never
     "theme": "dark",
     "ai_model": "gemini-3.8-flash",
     "ai_key": "",

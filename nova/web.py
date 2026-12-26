@@ -7,6 +7,7 @@ import subprocess
 import webbrowser
 from concurrent.futures import ThreadPoolExecutor
 from urllib.parse import quote, quote_plus, urlparse
+from xml.etree import ElementTree
 
 import httpx
 
@@ -185,6 +186,19 @@ def look_up(topic: str) -> dict | None:
     if failures == 2:
         raise ConnectionError
     return None
+
+
+def news(topic: str = "", count: int = 5) -> list[dict]:
+    """The latest headlines from Google News for India."""
+    place = "hl=en-IN&gl=IN&ceid=IN:en"
+    url = f"https://news.google.com/rss/search?q={quote_plus(topic)}&{place}" if topic else f"https://news.google.com/rss?{place}"
+    answer = httpx.get(url, headers=AGENT, timeout=8, follow_redirects=True)
+    answer.raise_for_status()
+    found = []
+    for item in ElementTree.fromstring(answer.content).iter("item"):
+        title, _, source = (item.findtext("title") or "").rpartition(" - ")
+        found.append({"title": title or source, "source": source if title else "", "url": item.findtext("link") or ""})
+    return found[:count]
 
 
 WEATHER = {

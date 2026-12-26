@@ -1,4 +1,4 @@
-"""The small bar at the top of the screen. It appears when the page is closed or out of view."""
+"""The circle at the top of the screen, above other windows. It opens into a bar while it listens and answers."""
 
 import ctypes
 import logging
@@ -17,9 +17,10 @@ from .voice import Ears, Listener, MicrophoneProblem, Speaker
 
 log = logging.getLogger("nova.bar")
 INK, RAISED, LINE, TEXT, MUTED = "#0d1430", "#1a2450", "#2c3a78", "#eef1ff", "#a3afdf"
-COLOURS = {"idle": "#ffd23f", "listening": "#ff7a66", "thinking": "#7fa2ff", "speaking": "#6fe3b4"}
+COLOURS = {"idle": "#4fc3ff", "listening": "#ff7a66", "thinking": "#c3a2ff", "speaking": "#6fe3b4"}
 STATUS = {"listening": "Listening…", "thinking": "One moment…"}
 WIDTH, HEIGHT, SMALL, TICKS = 500, 60, 60, 30
+STAYS_OPEN = 9  # seconds after an answer, before the bar becomes a circle again
 WINDOWS = sys.platform == "win32"
 
 
@@ -28,8 +29,9 @@ class Bar:
         self.hub, self.brain, self.store = hub, brain, store
         self.open_page, self.quit_app = open_page, quit_app
         self.events: queue.Queue[dict] = queue.Queue()
-        self.state, self.message, self.shown, self.small = "idle", "", False, False
-        self.closing = False
+        self.state, self.message, self.shown, self.small = "idle", "", False, True
+        self.open_until = 0.0
+        self.closing, self.raised = False, 0.0
         self.pages, self.visible, self.away_since = 0, 0, time.monotonic()
         self.busy = threading.Lock()  # one spoken command at a time
         self.speaker, self.listener = Speaker(store.get("voice_rate")), Listener()
@@ -70,7 +72,10 @@ class Bar:
         self._layout()
         if WINDOWS:
             root.update_idletasks()
-            window = ctypes.windll.user32.GetAncestor(root.winfo_id(), 2)
+            window = self.window = ctypes.c_void_p(ctypes.windll.user32.GetAncestor(root.winfo_id(), 2))
+            # A click on the bar must not take the keyboard from the program the student works in.
+            style = ctypes.windll.user32.GetWindowLongW(window, -20)
+            ctypes.windll.user32.SetWindowLongW(window, -20, style | 0x08000000)
             round_corners = ctypes.c_int(2)
             ctypes.windll.dwmapi.DwmSetWindowAttribute(window, 33, ctypes.byref(round_corners), 4)
 
@@ -154,16 +159,22 @@ class Bar:
         if not pressed or pressed[4]:
             return
         spot = self._spot(event.x)
-        if self.small:
-            self._resize(False)
-        elif spot == "voice":
+        if spot == "voice":
+            self._open()
             self.talk()
         elif spot == "page":
             self.open_page()
         elif spot == "small":
+            self.speaker.stop()
+            self.open_until = 0
             self._resize(True)
         else:
             self._start_typing()
+
+    def _open(self, seconds: float = STAYS_OPEN) -> None:
+        self.open_until = max(self.open_until, time.monotonic() + seconds)
+        if self.small:
+            self._resize(False)
 
     def _resize(self, small: bool) -> None:
         self._stop_typing()
@@ -183,6 +194,7 @@ class Bar:
 
     def _stop_typing(self) -> None:
         self.typing = False
+        self.open_until = time.monotonic() + STAYS_OPEN
         self.entry.place_forget()
 
     def _typed(self, event) -> None:
@@ -253,7 +265,7 @@ class Bar:
             self._listen()
 
     def _ears_open(self) -> bool:
-        return self.shown and not self.typing and self.store.get("hands_free") and not self.busy.locked()
+        return self.shown and not self.visible and not self.typing and self.store.get("hands_free") and not self.busy.locked()
 
     def _overheard(self, text: str) -> None:
         called, rest = strip_wake(text, self.brain.name)
@@ -287,8 +299,8 @@ class Bar:
 
     def _wanted(self) -> bool:
         mode = self.store.get("bar_mode")
-        if mode == "off":
-            return False
+        if mode in ("off", "always"):
+            return mode == "always"
         away = not self.pages if mode == "closed" else not self.visible
         return away and time.monotonic() - self.away_since > 1.2  # a reload takes a moment
 
@@ -299,16 +311,20 @@ class Bar:
             self.pages, self.visible = event["open"], event["visible"]
             if not was_away and not self.visible:
                 self.away_since = time.monotonic()
+                self._open(6)
         elif kind == "state":
             self.state = event["state"]
             if event["message"] is not None:
                 self.message = event["message"]
+            if self.state != "idle" or self.message:
+                self._open()
             self._layout()
         elif kind == "hotkey":
             if self.visible:
                 self.hub.notify({"type": "listen"})
             else:
-                self.away_since, self.small = 0, False
+                self.away_since = 0
+                self._open()
                 self.talk()
         elif kind == "reminder":
             self.message = event["text"]
@@ -316,13 +332,14 @@ class Bar:
                 self.root.bell()
                 if self.store.get("speak"):
                     self.speaker.say(event["text"])
-                self.small = False
+                self._open(20)
             self._layout()
         elif kind == "settings":
             self._layout()
         elif kind == "said":
             self.message = event["text"]
-            self._layout()
+            if not self.small:
+                self._layout()
         elif kind == "quit":
             self.quit_app()
         elif kind == "close":
@@ -354,6 +371,13 @@ class Bar:
             else:
                 self._stop_typing()
                 self.root.withdraw()
+        if self.state != "idle" or self.typing or self._pressed:
+            self.open_until = max(self.open_until, time.monotonic() + STAYS_OPEN)
+        elif not self.small and time.monotonic() > self.open_until:
+            self._resize(True)
+        if self.shown and WINDOWS and time.monotonic() - self.raised > 1:
+            self.raised = time.monotonic()  # other programs that stay on top must not cover it
+            ctypes.windll.user32.SetWindowPos(self.window, ctypes.c_void_p(-1), 0, 0, 0, 0, 0x13)
         if self.shown and self.state != "idle":
             self._ring()
         self.root.after(40 if self.state != "idle" else 120, self._tick)

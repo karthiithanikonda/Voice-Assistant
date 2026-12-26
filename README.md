@@ -1,6 +1,6 @@
 # Voice Assistant
 
-A voice assistant for students, for Windows laptops. Talk to it in the browser, or in a small bar that stays at the top of the screen when the page is closed. It opens and closes websites and apps, plays songs and movies, arranges folders, solves mathematics with the working, runs and checks code, and keeps reminders.
+A voice assistant for students, for Windows laptops. Talk to it in the browser, or click the blue circle that stays at the top of the screen above every program. It opens and closes websites and apps, plays songs and movies, arranges folders, solves mathematics with the working, runs and checks code, and keeps reminders.
 
 ## Start
 
@@ -8,7 +8,7 @@ A voice assistant for students, for Windows laptops. Talk to it in the browser, 
 2. Double-click `start.bat`. The first start installs everything and takes a few minutes.
 3. The page opens at <http://127.0.0.1:8020>. Use Chrome or Edge, click the circle and allow the microphone.
 
-Close the page whenever you like: the bar takes over. To stop everything, say "goodbye" or right-click the bar and choose **Quit**.
+Close the page whenever you like: the blue circle stays at the top of the screen. Click it and speak. It opens into a bar with the answer and becomes a circle again. You can drag it. To stop everything, say "goodbye" or right-click the circle and choose **Quit**.
 
 ## What you can say
 
@@ -23,6 +23,9 @@ Close the page whenever you like: the bar takes over. To stop everything, say "g
 | Maths | solve x squared minus 5x plus 6 equals 0 · derivative of sin x · plot x cubed · EMI on 500000 at 9 percent for 5 years |
 | Coding | what is flexbox · explain closures · difference between let and const |
 | Planning | remind me to study at 6 pm · set a timer for 10 minutes · add buy a notebook to my tasks · take a note |
+| Work in any program | type hello · scroll down · new tab · go back · refresh the page · save the file · switch to Chrome · maximise the window |
+| Messages | write an email about leave · send a WhatsApp message saying I am late · translate good morning to Telugu |
+| News and the day | brief me · what is the news · news about cricket · how is my laptop |
 | Laptop | battery · take a screenshot · show desktop · lock the computer · shut down the computer |
 | Questions | who is A P J Abdul Kalam · weather in Guntur · time in London · how many days until Republic Day |
 
@@ -44,11 +47,12 @@ Commands, maths and basic coding answers need no key. With a free key from [Goog
 
 ## Safety and privacy
 
+- Messages and emails are only written for you. You press Send yourself.
 - Arranging, shutting down and closing all websites ask for a yes first.
 - Files are never deleted or overwritten. An arrangement can be undone.
 - The server only answers this computer, and only its own page.
 - Tasks, notes, settings and the conversation stay on this computer, in `%LOCALAPPDATA%\NovaAssistant`. The Gemini key is locked with your Windows account.
-- Speech is turned into text by the browser's speech service on the page, and by Google in the bar. Questions go to Wikipedia, DuckDuckGo or Gemini, and weather requests to Open-Meteo.
+- Speech is turned into text by the browser's speech service on the page, and by Google in the bar. Questions go to Wikipedia, DuckDuckGo or Gemini, weather requests to Open-Meteo, and news requests to Google News.
 - Hands-free listening is off until you turn it on.
 
 ## How it works

@@ -189,3 +189,57 @@ def test_key_is_kept_when_google_is_busy_but_not_when_refused(brain, monkeypatch
     monkeypatch.setattr(ai.httpx, "post", lambda *a, **k: Answer(400, {"error": {"message": "API key not valid"}}))
     assert not ai.save_key(brain.store, "x" * 39)["saved"]
     assert not ai.ready(brain.store)
+
+
+@pytest.mark.parametrize(
+    ("said", "done"),
+    [
+        ("scroll down", ("keys", "page_down")),
+        ("open a new tab", ("keys", "ctrl", "t")),
+        ("go back", ("keys", "alt", "left")),
+        ("refresh the page", ("keys", "f5")),
+        ("save the file", ("keys", "ctrl", "s")),
+        ("press enter", ("keys", "enter")),
+        ("type hello and open the door", ("write", "hello and open the door")),
+        ("write an email to asha at gmail dot com about leave saying I am ill", ("url", "https://mail.google.com/mail/?view=cm&fs=1&to=asha%40gmail.com&su=Leave&body=I+am+ill")),
+        ("send a whatsapp message saying I am late", ("url", "https://web.whatsapp.com/send?text=I%20am%20late")),
+        ("translate good morning to telugu", ("url", "https://translate.google.com/?sl=auto&tl=te&text=good+morning&op=translate")),
+    ],
+)
+def test_works_in_other_programs(brain, did, said, done):
+    assert brain.handle(said).ok
+    assert did == [done]
+
+
+def test_opens_an_app_and_types_in_it(brain, did):
+    brain.handle("open notepad and type hello and close the door")
+    assert did == [("app", "notepad.exe"), ("write", "hello and close the door")]
+
+
+def test_new_rules_leave_other_commands_alone(brain, did):
+    brain.handle("open google news")
+    brain.handle("go to youtube")
+    brain.handle("play next song")
+    brain.handle("open settings")
+    assert did == [("url", "https://news.google.com"), ("url", "https://www.youtube.com"), ("press", "next"), ("app", "ms-settings:")]
+    assert brain.handle("take a note buy a pen").kind != "typed"
+    assert brain.handle("write a program for factorial").kind != "typed"
+
+
+def test_news_and_briefing(brain, monkeypatch):
+    found = [{"title": "India win the match", "source": "The Hindu", "url": "https://example.org/1"}] * 3
+    asked = []
+    monkeypatch.setattr("nova.web.news", lambda topic="", count=5: asked.append(topic) or found[:count])
+    monkeypatch.setattr("nova.web.weather", lambda city: None)
+    assert "India win" in brain.handle("what is the news today").say
+    assert brain.handle("tell me the latest news about cricket").kind == brain.handle("cricket news").kind == "news"
+    assert asked == ["", "cricket", "cricket"]
+    brain.handle("add finish the record to my tasks")
+    assert "1 task to do: finish the record" in brain.handle("brief me").say.replace("Finish", "finish")
+
+
+def test_small_things(brain):
+    assert brain.handle("flip a coin").say in ("Heads.", "Tails.")
+    assert brain.handle("pick a random number between 5 and 5").say == "It is 5."
+    assert "storage" in brain.handle("how is my laptop doing").say
+    assert brain.handle("close nova application").kind == "exit"

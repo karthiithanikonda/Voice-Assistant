@@ -54,7 +54,7 @@ export function settings(view) {
       el('div.row', {}, el('a.button.tiny', { href: 'https://aistudio.google.com/apikey', target: '_blank', rel: 'noreferrer' }, 'Get a free key'),
         el('button.button.tiny.quiet', { type: 'button', onclick: () => attempt(async () => { await api('key', 'DELETE'); keyNote.textContent = 'The key was removed.'; }) }, 'Remove the key'))),
     el('section.panel', {}, el('h2', {}, 'Bar and appearance'),
-      setting('Bar at the top of the screen', 'Press Ctrl+Alt+V to speak to it from any program.', choice('bar_mode', { away: 'When this page is hidden', closed: 'When it is closed', off: 'Never' })),
+      setting('Circle at the top of the screen', 'Click it and speak. Press Ctrl+Alt+V to speak to it from any program.', choice('bar_mode', { always: 'Always', away: 'When this page is hidden', closed: 'When it is closed', off: 'Never' })),
       setting('Start with Windows', 'The bar is then ready when you sign in.', toggle('start_with_windows')),
       setting('Colours', '', choice('theme', { dark: 'Dark', light: 'Light' }))),
     el('div.row', {},
