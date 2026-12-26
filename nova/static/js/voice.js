@@ -44,9 +44,15 @@ export const voice = new class extends EventTarget {
     this.dispatchEvent(new Event('state'));
   }
 
+  /** Switch the assistant on or off. The page hears about the change through the live connection. */
+  enable(on) {
+    attempt(() => api('settings', 'PUT', { enabled: on }));
+  }
+
   /** One click starts a conversation, the next one pauses it. */
   toggle() {
-    if (this.shared) attempt(() => api('voice', 'POST', {}));
+    if (!state.settings.enabled) this.enable(true);
+    else if (this.shared) attempt(() => api('voice', 'POST', {}));
     else if (this.state === 'listening') this.stop();
     else if (this.state === 'speaking') this.hush();
     else this.listen();
@@ -114,7 +120,7 @@ export const voice = new class extends EventTarget {
 
   /** While hands-free is on, keep waiting for the assistant's name. */
   waitForName() {
-    if (!this.shared && state.settings.hands_free && Recognition && !this.#blocked && this.state === 'idle' && !this.#recognition && document.visibilityState === 'visible') this.listen(true);
+    if (!this.shared && state.settings.enabled && state.settings.hands_free && Recognition && !this.#blocked && this.state === 'idle' && !this.#recognition && document.visibilityState === 'visible') this.listen(true);
   }
 
   stop() {

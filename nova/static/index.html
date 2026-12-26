@@ -28,9 +28,11 @@
     <a href="#/code" data-page="code"><svg><use href="/static/icons.svg#code-xml"/></svg><span>Code</span></a>
     <a href="#/planner" data-page="planner"><svg><use href="/static/icons.svg#calendar-check"/></svg><span>Planner</span></a>
     <a href="#/settings" data-page="settings"><svg><use href="/static/icons.svg#settings"/></svg><span>Settings</span></a>
+    <button id="power" class="power" type="button" aria-pressed="true"><svg><use href="/static/icons.svg#power"/></svg><span>On</span></button>
   </nav>
   <main id="view" tabindex="-1"></main>
   <button id="mini-mic" class="mini-mic" type="button" aria-label="Speak a command" hidden><canvas width="120" height="120"></canvas></button>
+  <div id="switched-off" class="switched-off" role="status" hidden><span></span><button class="button primary" type="button">Turn on</button></div>
   <div id="toasts" role="status" aria-live="polite"></div>
   <noscript>This page needs JavaScript.</noscript>
 </body>

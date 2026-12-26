@@ -11,6 +11,7 @@ from datetime import datetime
 from pathlib import Path
 
 DEFAULTS = {
+    "enabled": True,  # off: no circle, no microphone and no commands, until it is switched on again
     "assistant_name": "Nova",
     "user_name": "",
     "city": "Hyderabad",

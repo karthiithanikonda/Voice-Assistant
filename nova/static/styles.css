@@ -41,6 +41,9 @@ button:disabled { opacity: .55; cursor: default; }
 .rail a:hover { background: #ffffff14; color: #fff; }
 .rail a[aria-current] { background: #4fc3ff; color: #04263d; }
 .rail .brand { padding: 0 0 12px; }
+.power { display: grid; justify-items: center; gap: 3px; margin-top: auto; padding: 9px 2px; border: 1px solid #4fc3ff66; border-radius: 12px; background: none; color: #4fc3ff; font-size: .78rem; font-weight: 650; }
+.power:hover { background: #ffffff14; }
+.power[aria-pressed="false"] { border-color: #ff9d8c66; color: #ff9d8c; }
 .rail .brand:hover { background: none; }
 #view { min-width: 0; height: 100%; overflow: auto; outline: none; }
 
@@ -119,6 +122,9 @@ kbd { font: 600 .82em "Cascadia Code", Consolas, monospace; padding: .1em .4em; 
 /* Small microphone on the other pages */
 .mini-mic { position: fixed; right: 24px; bottom: 24px; width: 68px; height: 68px; border-radius: 50%; border: 1px solid var(--line); background: var(--surface); padding: 4px; box-shadow: 0 8px 28px #0006; }
 .mini-mic canvas { width: 100%; height: 100%; display: block; }
+.switched-off { position: fixed; top: 18px; left: calc(50% + 44px); transform: translateX(-50%); z-index: 19; display: flex; align-items: center; gap: 16px; width: max-content; max-width: min(620px, 80vw); padding: 12px 14px 12px 20px; border: 1px solid var(--line); border-radius: 16px; background: var(--raised); box-shadow: 0 8px 28px #0005; font-weight: 550; }
+.switched-off[hidden] { display: none; }
+.switched-off .button { flex: none; }
 #toasts { position: fixed; top: 18px; left: 50%; transform: translateX(-50%); display: grid; gap: 8px; z-index: 20; width: max-content; max-width: min(560px, 80vw); }
 .toast { background: var(--text); color: var(--bg); padding: .7rem 1.1rem; border-radius: 14px; font-weight: 550; box-shadow: 0 8px 28px #0005; }
 
@@ -214,6 +220,8 @@ kbd { font: 600 .82em "Cascadia Code", Consolas, monospace; padding: .1em .4em; 
   .rail { grid-row: 2; flex-direction: row; padding: 6px; }
   .rail a { flex: 1 1 0; min-width: 0; padding: 6px 0; font-size: .66rem; }
   .rail .brand { display: none; }
+  .power { flex: 1 1 0; min-width: 0; margin: 0; padding: 6px 0; font-size: .66rem; }
+  .switched-off { left: 50%; }
   .page { padding: 22px 16px 100px; }
   .stage { padding: 20px 16px; }
   .folders { grid-template-columns: 1fr; }

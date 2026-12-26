@@ -35,12 +35,13 @@ class Bar:
         self.pages, self.visible, self.away_since = 0, 0, time.monotonic()
         self.busy = threading.Lock()  # one spoken command at a time
         self.told = None  # what the page knows about the microphone
+        self.enabled = store.get("enabled")
         self.speaker = Speaker(store.get("voice_rate"))
         self._screen()
         hub.listeners.append(self.events.put)
         self.ears = hub.ears = Ears(self.speaker, lambda: store.get("language"), self._heard, self._talking, self._problem, data_dir() / "volumes.json")
         hub.speaker = self.speaker
-        if store.get("hands_free"):
+        if self.enabled and store.get("hands_free"):
             self.ears.turn(True)
         if WINDOWS:
             threading.Thread(target=self._hotkey, name="hotkey", daemon=True).start()
@@ -215,6 +216,7 @@ class Bar:
         menu = tk.Menu(self.root, tearoff=False)
         menu.add_command(label="Open the page", command=self.open_page)
         menu.add_command(label="Pause listening" if self.ears.on else "Start listening", command=self.talk)
+        menu.add_command(label="Disable (Ctrl+Alt+N enables it again)", command=self.switch)
         menu.add_separator()
         menu.add_command(label="Quit", command=self.quit_app)
         menu.tk_popup(event.x_root, event.y_root)
@@ -225,6 +227,26 @@ class Bar:
         """One click starts a conversation, the next click pauses it."""
         self.speaker.stop()
         self._listen(not self.ears.on)
+
+    def switch(self) -> None:
+        """Disable or enable the assistant."""
+        on = not self.enabled
+        self.speaker.stop()
+        self.store.set("enabled", on)
+        self.hub.notify({"type": "settings"})  # comes back to this window too
+        if on and self.store.get("speak"):
+            self.speaker.say(f"{self.brain.name} is on.")
+
+    def _follow_switch(self) -> None:
+        """While it is disabled there is no circle, the microphone is closed and nothing is carried out."""
+        on = self.store.get("enabled")
+        if on == self.enabled:
+            return
+        self.enabled = on
+        self.ears.turn(on)
+        self.state, self.message = ("ready", f"{self.brain.name} is on. I am listening.") if on else ("idle", "")
+        if on:
+            self._open()
 
     def _listen(self, on: bool) -> None:
         self.ears.turn(on)
@@ -238,6 +260,8 @@ class Bar:
         self._show("idle", text)
 
     def _heard(self, choices: list[str], utterance: Utterance) -> None:
+        if not self.enabled:
+            return
         own = self.speaker.text if utterance.own else ""
         text = self.brain.choose(choices, utterance.music, own, self.store.get("name_only"))
         log.info("Heard %d words: %s", len(choices[0].split()), "a command" if text else "nothing for me")
@@ -274,21 +298,23 @@ class Bar:
         self.events.put({"type": "state", "state": state, "message": message, "quiet": quiet})
 
     def _hotkey(self) -> None:
-        """Ctrl+Alt+V starts listening from anywhere."""
+        """From any program: Ctrl+Alt+V starts listening, Ctrl+Alt+N disables or enables the assistant."""
         from ctypes import wintypes
 
         user32 = ctypes.windll.user32
-        if not user32.RegisterHotKey(None, 1, 0x4003, 0x56):  # Ctrl, Alt, no repeat
-            log.warning("Ctrl+Alt+V is used by another program")
-            return
+        for number, letter in ((1, "V"), (2, "N")):
+            if not user32.RegisterHotKey(None, number, 0x4003, ord(letter)):  # Ctrl, Alt, no repeat
+                log.warning("Ctrl+Alt+%s is used by another program", letter)
         message = wintypes.MSG()
         while user32.GetMessageW(ctypes.byref(message), None, 0, 0) > 0:
             if message.message == 0x0312:
-                self.events.put({"type": "hotkey"})
+                self.events.put({"type": "switch" if message.wParam == 2 else "hotkey"})
 
     # Main loop
 
     def _wanted(self) -> bool:
+        if not self.enabled:
+            return False
         mode = self.store.get("bar_mode")
         if mode in ("off", "always"):
             return mode == "always"
@@ -313,8 +339,11 @@ class Bar:
             self._open()
             self._layout()
         elif kind == "hotkey":
-            self._open()
-            self.talk()
+            if self.enabled:
+                self._open()
+                self.talk()
+        elif kind == "switch":
+            self.switch()
         elif kind == "reminder":
             self.message = event["text"]
             self.root.bell()
@@ -323,6 +352,7 @@ class Bar:
             self._open(20)
             self._layout()
         elif kind == "settings":
+            self._follow_switch()
             self._layout()
         elif kind == "said":
             self.message = event["text"]
@@ -358,7 +388,7 @@ class Bar:
         if self.told != (now := (self.ears.on, self.state)):
             self.told = now
             self.hub.notify({"type": "voice", "on": self.ears.on, "state": self.state})
-        wanted = self._wanted() or self.state == "thinking" and not self.visible
+        wanted = self._wanted() or self.enabled and self.state == "thinking" and not self.visible
         if wanted != self.shown:
             self.shown = wanted
             if wanted:

@@ -12,6 +12,7 @@ import { settings } from './settings.js';
 
 const PAGES = { '': talk, movies, folders, maths, code, planner, settings };
 const view = document.querySelector('#view'), miniMic = document.querySelector('#mini-mic');
+const power = document.querySelector('#power'), switchedOff = document.querySelector('#switched-off');
 let leave = null, page = null;
 
 function show() {
@@ -29,9 +30,16 @@ function applySettings(saved) {
   state.settings = saved;
   document.documentElement.dataset.theme = saved.theme;
   localStorage.setItem('nova-theme', saved.theme);
+  power.setAttribute('aria-pressed', saved.enabled);
+  power.title = saved.enabled ? `Disable ${saved.assistant_name} (Ctrl+Alt+N)` : `Enable ${saved.assistant_name} (Ctrl+Alt+N)`;
+  power.querySelector('span').textContent = saved.enabled ? 'On' : 'Off';
+  switchedOff.hidden = saved.enabled;
+  switchedOff.querySelector('span').textContent = `${saved.assistant_name} is off. The circle is hidden, the microphone is closed and no command is carried out.`;
+  if (!saved.enabled) voice.release();
   if (voice.shared) voice.follow({ on: saved.listening, state: saved.listening ? 'ready' : 'idle' });
   else if (saved.hands_free) voice.waitForName();
   else if (voice.state === 'idle') voice.release();
+  voice.dispatchEvent(new Event('state'));
 }
 
 function connect() {
@@ -69,6 +77,8 @@ async function retry() {
 voice.addEventListener('command', event => command(event.detail));
 voice.addEventListener('nothing', () => page === '' || toast('I did not hear you. Click the circle and try again.'));
 document.addEventListener('visibilitychange', () => document.visibilityState === 'visible' ? voice.waitForName() : voice.release());
+power.addEventListener('click', () => voice.enable(!state.settings.enabled));
+switchedOff.querySelector('button').addEventListener('click', () => voice.enable(true));
 miniMic.addEventListener('click', () => voice.toggle());
 dial(miniMic.querySelector('canvas'));
 addEventListener('keydown', event => {

@@ -88,6 +88,8 @@ def create_app(store: Store, on_exit=lambda: None, launch_command: str = "") -> 
 
     def remind() -> None:
         while not stopping.wait(1):
+            if not store.get("enabled"):
+                continue  # they come as soon as it is switched on again
             try:
                 due = store.rows("SELECT * FROM reminders WHERE fired = 0 AND due <= ? ORDER BY due", datetime.now().isoformat(timespec="seconds"))
                 for row in due:
@@ -180,6 +182,8 @@ def create_app(store: Store, on_exit=lambda: None, launch_command: str = "") -> 
         """Start or pause the microphone of the bar, which also hears while other windows are in front."""
         if not hub.ears:
             raise HTTPException(404, "The bar is not running.")
+        if not store.get("enabled"):
+            raise HTTPException(409, f"{brain.name} is switched off. Turn it on first.")
         hub.speaker.stop()
         if not body.quiet:
             hub.ears.turn(not hub.ears.on if body.on is None else body.on)
@@ -297,6 +301,8 @@ def create_app(store: Store, on_exit=lambda: None, launch_command: str = "") -> 
             if key == "start_with_windows" and not windows.start_with_windows(value, launch_command):
                 raise HTTPException(400, "This only works on Windows.")
             store.set(key, value)
+        if body.get("enabled") is False and hub.speaker:
+            hub.speaker.stop()
         hub.notify({"type": "settings"})
         return store.public_settings()
 

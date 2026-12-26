@@ -20,6 +20,15 @@ Close the page whenever you like: the blue circle stays at the top of the screen
 
 Click it again, or say "stop listening", to pause. To stop everything, say "close Nova" or right-click the circle and choose **Quit**. You can drag the circle.
 
+### Turn it on and off
+
+| | How |
+|---|---|
+| Disable | Say "disable", or press **Ctrl+Alt+N**, or right-click the circle and choose **Disable**, or click **On** at the bottom left of the page |
+| Enable | Press **Ctrl+Alt+N** again, or click **Turn on** on the page. If the page is closed, double-click `start.bat` to open it |
+
+While it is disabled the circle is hidden, the microphone is closed and no command is carried out. It cannot hear "enable" then, so use the keys or the page. It stays disabled after a restart until you enable it. Reminders wait, and come when you enable it. When it is enabled, the circle comes back and it listens at once.
+
 While a song or video plays, start with the name: "Nova, pause". The sound of the song gets lower while you speak. In a noisy room, turn on **Answer only to its name** in Settings.
 
 ## What you can say

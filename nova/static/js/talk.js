@@ -24,7 +24,7 @@ function hintText() {
     listening: voice.shared ? ['I keep listening. Just speak, also in other windows. Click the circle to pause.'] : ['Listening. Speak now.'], thinking: ['One moment…'], speaking: ['Press ', el('kbd', {}, 'Esc'), ' to stop me.'],
     idle: voice.shared ? ['Click the circle once, and I keep listening.'] : state.settings.hands_free ? [`Say “Hey ${name}” and your command.`] : ['Click the circle or press ', el('kbd', {}, 'Space'), ' to speak.'],
   }[voice.state];
-  hint.replaceChildren(...text);
+  hint.replaceChildren(...state.settings.enabled ? text : [`${name} is off. Click the circle or press `, el('kbd', {}, 'Ctrl+Alt+N'), ' to turn it on.']);
 }
 
 /** Send a command from anywhere in the page and show, speak and act on the answer. */

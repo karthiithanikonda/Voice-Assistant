@@ -44,6 +44,26 @@ def test_settings(client):
     assert client.put("/api/settings", json={"assistant_name": "N.*"}).status_code == 400
 
 
+def test_switched_off_does_nothing(client, did):
+    assert client.post("/api/say", json={"text": "disable"}).json()["ok"]
+    assert client.get("/api/settings").json()["enabled"] is False
+    before = len(did)
+    assert not client.post("/api/say", json={"text": "open youtube"}).json()["ok"]
+    assert len(did) == before
+    assert client.post("/api/say", json={"text": "enable"}).json()["ok"]
+    assert client.post("/api/say", json={"text": "open youtube"}).json()["ok"] and len(did) > before
+    client.put("/api/settings", json={"enabled": False})
+    client.post("/api/reminders", json={"text": "study in 1 minute"})
+    assert client.get("/api/planner").json()["reminders"] == []
+
+
+@pytest.mark.parametrize("said", ["disable", "Nova disable", "disable nova", "turn off nova", "turn yourself off", "hide the icon", "disable the voice assistant"])
+def test_ways_to_switch_it_off(client, said):
+    brain = client.app.state.brain
+    assert brain.handle(brain.choose([said])).ok
+    assert client.get("/api/settings").json()["enabled"] is False
+
+
 def test_page_presence(client):
     seen = []
     client.app.state.hub.listeners.append(seen.append)

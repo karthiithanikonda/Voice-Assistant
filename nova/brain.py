@@ -27,6 +27,9 @@ from .text import Reply, digits, plain, strip_wake, tidy
 log = logging.getLogger("nova.brain")
 VERBS = r"(?:open|close|play|search|set|remind|add|take|show|mute|unmute|increase|decrease|create|make|arrange|start|launch|visit|go to|turn|google|tell|minimi[sz]e|maximi[sz]e|lock|pause|type|write|press|scroll|switch|read|translate|send|refresh|copy|paste|give|brief|message|click|find|show|tap)"
 # What follows these words belongs to them, even when it contains "and open".
+MYSELF = r"(?:(?:in)?nova|yourself|(?:the |your )?(?:voice )?assistant|(?:the |your )?(?:icon|circle))"
+ENABLE = rf"(?:enable|activate)(?: {MYSELF})?(?: now)?|(?:turn|switch) on(?: {MYSELF})?|(?:turn|switch) {MYSELF} on|show (?:the |your )?(?:icon|circle)"
+SWITCH_ON = "To switch me on again, press Control, Alt and N together, or open the page and click Turn on."
 WRITES = r"(?:type|write|send|compose|translate|email|message)"
 YES = r"yes|yeah|yep|yes please|sure|confirm|do it|go ahead|okay do it|ok do it|yes do it|haan|avunu"
 NO = r"no|nope|cancel|cancel it|stop|don't|do not|don't do it|never mind|nevermind|leave it"
@@ -115,6 +118,8 @@ class Brain(Inside, Daily, Programs):
         said = said.strip()[:2000]
         if not said:
             return Reply("I did not hear anything. Please try again.", ok=False)
+        if not self.store.get("enabled") and not re.fullmatch(ENABLE, tidy(said, self.name), re.I):
+            return Reply("", f"{self.name} is switched off. {SWITCH_ON}", "quiet", ok=False)
         history = self.store.recent(8)
         try:
             reply = self._answer_with(said, extra, history) if extra else self._run(tidy(said, self.name) or "hello", said, history)
@@ -387,6 +392,17 @@ class Brain(Inside, Daily, Programs):
 
     def sleep(self, match) -> Reply:
         return Reply("Okay. Click the circle when you need me.", kind="sleep")
+
+    def enable(self, match) -> Reply:
+        self.store.set("enabled", True)
+        self.notify({"type": "settings"})
+        return Reply(f"{self.name} is on. I am listening.", kind="wake")
+
+    def disable(self, match) -> Reply:
+        """Hide the circle, close the microphone and do nothing until it is switched on again."""
+        self.store.set("enabled", False)
+        self.notify({"type": "settings"})
+        return Reply(f"{self.name} is off. {SWITCH_ON}", kind="sleep")
 
     def wake(self, match) -> Reply:
         return Reply("I am listening.", kind="wake")
@@ -1230,6 +1246,8 @@ RULES = [
     (r"(?:give me )?(?:a )?(?:study tips?|tips? (?:for|to) stud(?:y|ying))|how (?:can|do|should) i study(?: better| well)?", "study_tip"),
     (r"(?:help|help me|what can you do|what can i (?:say|ask)|show (?:me )?(?:the )?commands)", "help"),
     (r"(?:repeat|repeat that|say (?:that|it) again|what did you say)", "repeat"),
+    (ENABLE, "enable"),
+    (rf"(?:disable|deactivate)(?: {MYSELF})?(?: now)?|(?:turn|switch) off(?: {MYSELF})?|(?:turn|switch) {MYSELF} off|hide (?:the |your )?(?:icon|circle)", "disable"),
     (r"(?:stop|pause|quit) listening(?: to me)?(?: now)?|(?:go to )?sleep(?: now)?|take a break|(?:don't|do not) listen(?: to me)?|(?:turn off|mute|switch off|stop)(?: the| your)? (?:mic|microphone)", "sleep"),
     (r"(?:start|keep|continue) listening(?: to me)?|wake up|listen to me|are you (?:there|listening)", "wake"),
     (r"(?:stop|be quiet|quiet|shut up|stop talking|stop speaking|silence|enough)", "be_quiet"),
