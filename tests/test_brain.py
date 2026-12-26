@@ -269,7 +269,7 @@ SONGS = [
     ("I want to listen to Mahesh Babu songs", MAHESH + "s"), ("put on Mahesh Babu songs", MAHESH + "s"), ("play some Mahesh Babu songs", MAHESH + "s"),
     ("in YouTube play Mahesh Babu songs", MAHESH + "s"), ("play Mahesh Babu songs in YouTube", MAHESH + "s"), ("Nova play naatu naatu", "naatu naatu"),
     ("open YouTube and play Mahesh Babu song", MAHESH), ("open YouTube play Mahesh Babu song", MAHESH), ("open YouTube and Mahesh Babu songs", MAHESH + "s"),
-    ("play songs of Mahesh Babu", "mahesh babu"), ("play a song", "latest hit songs"), ("play some music", "latest hit songs"), ("play music please", "latest hit songs"),
+    ("play songs of Mahesh Babu", "mahesh babu songs"), ("play a song", "latest hit songs"), ("play some music", "latest hit songs"), ("play music please", "latest hit songs"),
     ("okay now play Mahesh Babu song", MAHESH), ("and then play Mahesh Babu song", MAHESH), ("Pushpa 2 trailer", "pushpa 2 official trailer"),
 ]  # fmt: skip
 
@@ -403,3 +403,28 @@ def test_never_writes_in_another_window(brain, did, notepad):
     notepad["front"] = 7
     say(brain, "back again")
     assert notepad["text"] == "Back again"
+
+
+@pytest.mark.parametrize(
+    ("said", "steps"),
+    [
+        ("open the close that app close the YouTube app and open the Notepad", ["close the YouTube app", "open the Notepad"]),
+        ("open open YouTube", ["open YouTube"]),
+        ("open YouTube and close Notepad", ["open YouTube", "close Notepad"]),
+        ("close YouTube", ["close YouTube"]),
+        ("open play store", ["open play store"]),
+    ],
+)
+def test_the_last_try_counts(brain, said, steps):
+    assert brain._split(said) == steps
+
+
+def test_songs_from_a_film(brain, did):
+    assert "Maharshi songs" in brain.handle("open the YouTube and play songs from Maharshi").say
+    for said in ("stop the song from Aashiqui", "stop the playing song now", "stop playing the song", "turn off the music please"):
+        assert brain.handle(said).say == "Okay."
+
+
+def test_a_song_is_paused_before_writing(brain, did):
+    brain.handle(brain.choose(["open Notepad"], music=True))
+    assert ("keys", "play_pause") in did or ("press", "play_pause") in did

@@ -88,6 +88,7 @@ class Brain:
         self._lock = threading.Lock()
         self._last: tuple[float, str] = (0.0, "")  # the website or app that "close it" means
         self._played: tuple[str, int] = ("", 0)  # the last search for a video, and which result was played
+        self._music = False  # whether something was playing while the last command was said
         self._writing: dict | None = None  # the window that gets what is said, and the length of what was written last
         self._opened = (0.0, "", set())  # when an app or website was opened, its name, and the windows there were before
         self._rules = [(re.compile(pattern, re.I), getattr(self, name)) for pattern, name in RULES]
@@ -116,6 +117,7 @@ class Brain:
 
         The microphone is always on, so other talk, songs and the assistant's own voice must not start anything.
         """
+        self._music = music
         heard = [(*strip_wake(choice, self.name), tidy(choice, self.name)) for choice in choices[:5]]
         if speaking:  # it hears itself, so only a clear "stop" or the name counts
             own = set(re.findall(r"\w+", speaking.lower()))
@@ -213,12 +215,20 @@ class Brain:
                 return reply
         return maths.answer(text)
 
+    @staticmethod
+    def _without_false_start(text: str) -> str:
+        """'open the close that app close the YouTube app' is somebody correcting himself. The last try counts."""
+        verb = r"(?:open|close|play|stop|search)"
+        text = re.sub(rf"^(?:{verb}(?: the| my| a)? )+(?={verb} (?:the |my |that |this |it\b)?)(?!{verb} store\b)", "", text, flags=re.I)
+        return re.sub(rf"^{verb} (?:that|this|the|it|my)(?: (?:app|tab|window|website|song|one))? (?={verb} )", "", text, flags=re.I)
+
     def _split(self, text: str) -> list[str]:
         """'open YouTube and play a song' is two commands, but a reminder or note is one."""
         if not re.match(VERBS + r"\b", text, re.I) or re.match(r"(?:remind|add|take a note|note|set a reminder)\b", text, re.I):
             return [text]
         if re.match(WRITES + r"\b", text, re.I):
             return [text]
+        text = self._without_false_start(text)
         if last := re.search(rf"\s*(?:,|\band then\b|\bthen\b|\band\b)\s+(?={WRITES}\b)", text, re.I):
             return [*self._split(text[: last.start()]), text[last.end() :]]
         parts = re.split(rf"\s*(?:,|\band then\b|\band also\b|\bthen\b|\band\b)\s+(?={VERBS}\b)", text, flags=re.I)[:4]
@@ -490,6 +500,9 @@ class Brain:
         self._writing = None
         threading.Thread(target=self._bring, args=(app[0], before), daemon=True).start()
         if opened and app[0] in WRITERS:
+            if self._music:  # its words would end up in the document
+                windows.press("play_pause")
+                self._music = False
             return Reply(f"Opening {name}. Tell me what to write.", f"Opening {name}. Tell me what to write. Say **stop typing** when you are done.", kind="open")
         return Reply(f"Opening {name}." if opened else GONE, kind="open", ok=opened)
 
@@ -643,6 +656,8 @@ class Brain:
         site = web.site_name(site) or "youtube"
         if not match.groupdict().get("site") and (here := self._site_here()) in PLAYERS:
             site = here
+        if match_from := re.fullmatch(r"(?:the |a |an |some |any )?(?P<kind>songs?|music|videos?) (?:from|of|by) (?:the )?(?:movie |film )?(?P<name>.+)", words, re.I):
+            words = f"{match_from['name']} {match_from['kind']}"
         query = re.sub(r"^(?:the |a |an |some )?(?:songs?|music|video|videos)(?: of| by| from)? |^(?:the|some) ", "", words, flags=re.I).strip()
         if re.fullmatch(r"(?:a |some |the )?(?:songs?|music|something)", words, re.I):
             query = "latest hit songs"
@@ -1157,7 +1172,7 @@ RULES = [
     # Sound, screen, power
     (r"(?:un)?mute(?: the)?(?: volume| sound| laptop| computer)?|(?:turn |put )?(?:the )?(?:volume|sound) (?:up|down)(?: by .+)?|(?:turn|increase|decrease|reduce|raise|lower|set)(?: up| down)?(?: the)? (?:volume|sound)(?: (?:by|to) .+)?|(?:make it )?(?:louder|quieter|softer)|volume (?:to )?\d+.*", "volume"),
     (r"(?:play|open|watch|click|click on|select|choose)(?: on)?(?: the)? (?P<number>first|second|third|fourth|fifth|1st|2nd|3rd|4th|5th)(?: one| song| video| result| link)?|(?:play |put )?(?:an?other|a different|some other)(?: song| video| one)|(?:change|skip) (?:the |this )?(?:song|video)|play something else|(?:i )?(?:don't|do not) like (?:this|the) (?:song|video)", "play_number"),
-    (r"(?:pause|resume|continue)(?: the)?(?: song| music| video| movie| it)?|play (?:it )?again|(?:play )?(?:the )?(?:next|previous)(?: song| video| track| one)|skip(?: this)?(?: song| video)?|(?:stop|pause) (?:the |this )?(?:song|music|video|movie|playing|playing (?:the )?(?:song|music|video))|(?:continue|resume|start) (?:the )?(?:song|music|video|playing)(?: again)?", "media"),
+    (r"(?:pause|resume|continue)(?: the)?(?: song| music| video| movie| it)?|play (?:it )?again|(?:play )?(?:the )?(?:next|previous)(?: song| video| track| one)|skip(?: this)?(?: song| video)?|(?:stop|pause|turn off|switch off)\b.*\b(?:songs?|music|videos?|movie|playing)\b.*|(?:continue|resume|start) (?:the )?(?:song|music|video|playing)(?: again)?", "media"),
     (r"(?:turn |set |increase|decrease|reduce|raise|lower|make)?(?: ?(?:up|down))?(?: ?the)? ?(?:screen )?brightness.*", "brightness"),
     (r"(?:what(?:'s| is)|how much|check|show)?(?: ?(?:is )?(?:the|my))? ?battery.*", "battery"),
     (r"(?:take|capture|get)?(?: ?an?| ?the)? ?screen ?shots?", "screenshot"),
