@@ -64,6 +64,13 @@ def test_ways_to_switch_it_off(client, said):
     assert client.get("/api/settings").json()["enabled"] is False
 
 
+def test_the_keys_switch_it(client):
+    assert client.post("/switch").status_code == 403
+    assert client.post("/switch", headers={"X-Nova": "switch", "Origin": "https://evil.example"}).status_code == 403
+    assert client.post("/switch", headers={"X-Nova": "switch"}).json() == {"enabled": False}
+    assert client.post("/switch", headers={"X-Nova": "switch"}).json() == {"enabled": True}
+
+
 def test_page_presence(client):
     seen = []
     client.app.state.hub.listeners.append(seen.append)

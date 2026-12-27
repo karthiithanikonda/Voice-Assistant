@@ -19,13 +19,17 @@ from .daily import RULES as DAILY_RULES
 from .daily import Daily
 from .inside import MESSAGE, ONLY_IN_CHAT, Inside
 from .inside import RULES as INSIDE_RULES
+from .manage import RULES as MANAGE_RULES
+from .manage import SHOT, Manage
 from .programs import CODE, Programs
 from .programs import RULES as PROGRAM_RULES
 from .store import Store, now
+from .study import RULES as STUDY_RULES
+from .study import Study
 from .text import Reply, digits, plain, strip_wake, tidy
 
 log = logging.getLogger("nova.brain")
-VERBS = r"(?:open|close|play|search|set|remind|add|take|show|mute|unmute|increase|decrease|create|make|arrange|start|launch|visit|go to|turn|google|tell|minimi[sz]e|maximi[sz]e|lock|pause|type|write|press|scroll|switch|read|translate|send|refresh|copy|paste|give|brief|message|click|find|show|tap)"
+VERBS = r"(?:open|close|play|search|set|remind|add|take|show|mute|unmute|increase|decrease|create|make|arrange|start|launch|visit|go to|turn|google|tell|minimi[sz]e|maximi[sz]e|lock|pause|type|write|press|scroll|switch|read|translate|send|refresh|copy|paste|give|brief|message|click|find|show|tap|delete|remove|move|rename|save|restore|capture|explain|check|debug)"
 # What follows these words belongs to them, even when it contains "and open".
 MYSELF = r"(?:(?:in)?nova|yourself|(?:the |your )?(?:voice )?assistant|(?:the |your )?(?:icon|circle))"
 ENABLE = rf"(?:enable|activate)(?: {MYSELF})?(?: now)?|(?:turn|switch) on(?: {MYSELF})?|(?:turn|switch) {MYSELF} on|show (?:the |your )?(?:icon|circle)"
@@ -89,7 +93,7 @@ NO_WINDOW = "Click the window you want first. Then tell me from the circle at th
 GONE = "I could not do that. It only works on Windows."
 
 
-class Brain(Inside, Daily, Programs):
+class Brain(Inside, Manage, Study, Daily, Programs):
     marks = MARKS
 
     def __init__(self, store: Store, notify: Callable[[dict], None] = lambda event: None):
@@ -109,7 +113,7 @@ class Brain(Inside, Daily, Programs):
         self._chat: tuple[float, str] | None = None  # the person whose chat was opened last
         self._people: dict[str, str] = {}  # which contact a spoken name meant, until Nova is closed
         self._message_to: tuple[float, str] | None = None  # who gets the next sentence, after "what shall I write?"
-        self._rules = [(re.compile(pattern, re.I), getattr(self, name)) for pattern, name in PROGRAM_RULES + INSIDE_RULES + DAILY_RULES + RULES]
+        self._rules = [(re.compile(pattern, re.I), getattr(self, name)) for pattern, name in STUDY_RULES + PROGRAM_RULES + INSIDE_RULES + DAILY_RULES + RULES + MANAGE_RULES]
 
     # Entry point
 
@@ -276,6 +280,9 @@ class Brain(Inside, Daily, Programs):
         """'open YouTube and play a song' is two commands, but a reminder or note is one."""
         if not re.match(VERBS + r"\b", text, re.I) or re.match(r"(?:remind|add|take a note|note|set a reminder)\b", text, re.I):
             return [text]
+        if shot := re.match(rf"{SHOT}(?:,? (?:and |then )*(?:save|keep|put|store|move|name|call)\b(?:(?! and (?:then )?{VERBS}\b).)*)?", text, re.I):
+            rest = re.sub(r"^[\s,]*(?:and |then )*", "", text[shot.end() :])
+            return [shot[0], *self._split(rest)] if rest and re.match(VERBS + r"\b", rest, re.I) else [text]
         if last := re.search(r"\s*(?:,|\band then\b|\bthen\b|\band\b)\s+(?=(?:write|create|make|generate|build)\b)", text, re.I):
             if re.fullmatch(CODE, text[last.end() :], re.I) and not re.fullmatch(CODE, text[: last.start()], re.I):
                 return [text[: last.start()], text[last.end() :]]  # what a program must do can contain "and open"
@@ -373,7 +380,7 @@ class Brain(Inside, Daily, Programs):
         examples = [
             "open YouTube", "play Naatu Naatu", "close YouTube", "play movie Interstellar", "open downloads", "arrange my files by name", "open Notepad", "stop typing", "stop listening",
             "solve x squared minus 5x plus 6 equals 0", "what is flexbox", "remind me to study at 6 pm", "weather in Guntur",
-            "brief me", "news about cricket", "open WhatsApp", "send a message to Mahesh saying I am late", "click on Settings", "open Notepad and type hello", "scroll down", "switch to Chrome", "write an email about leave",
+            "brief me", "news about cricket", "open WhatsApp", "send a message to Mahesh saying I am late", "click on Settings", "take a screenshot and save it in projects", "delete the notes file", "read the problem", "give me a hint", "open Notepad and type hello", "scroll down", "switch to Chrome", "write an email about leave",
         ]  # fmt: skip
         return Reply(
             "I can open and close websites and apps, play songs and movies, type for you, tell the news, arrange your folders, solve maths, explain code, and keep your reminders and notes.",
@@ -879,9 +886,6 @@ class Brain(Inside, Daily, Programs):
             return Reply(f"I could not find anything called {name} in your folders.", ok=False)
         return Reply(f"I found {len(found)}. The best match is {found[0].name}, in {found[0].parent.name}.", "\n".join(f"- `{path}`" for path in found), "found", {"paths": [str(path) for path in found]})
 
-    def no_delete(self, match) -> Reply:
-        return Reply("I don't delete files, so that a misheard word can never lose your work. I can open the folder for you to do it.", ok=False)
-
     def storage(self, match) -> Reply:
         free, total = files.disk()
         return Reply(f"You have {free:.0f} gigabytes free out of {total:.0f}.")
@@ -920,10 +924,6 @@ class Brain(Inside, Daily, Programs):
         if not status:
             return Reply("I could not read the battery.", ok=False)
         return Reply(f"The battery is at {status[0]} percent{' and charging' if status[1] and status[0] < 100 else ''}.")
-
-    def screenshot(self, match) -> Reply:
-        done = windows.screenshot()
-        return Reply("Screenshot saved in Pictures, in the Screenshots folder." if done else GONE, ok=done)
 
     def show_desktop(self, match) -> Reply:
         done = windows.show_desktop()
@@ -1302,7 +1302,6 @@ RULES = [
     (r"(?:pause|resume|continue)(?: the)?(?: song| music| video| movie| it)?|play (?:it )?again|(?:play )?(?:the )?(?:next|previous)(?: song| video| track| one)|skip(?: this)?(?: song| video)?|(?:stop|pause|turn off|switch off)\b.*\b(?:songs?|music|videos?|movie|playing)\b.*|(?:continue|resume|start) (?:the )?(?:song|music|video|playing)(?: again)?", "media"),
     (r"(?:turn |set |increase|decrease|reduce|raise|lower|make)?(?: ?(?:up|down))?(?: ?the)? ?(?:screen )?brightness.*", "brightness"),
     (r"(?:what(?:'s| is)|how much|check|show)?(?: ?(?:is )?(?:the|my))? ?battery.*", "battery"),
-    (r"(?:take|capture|get)?(?: ?an?| ?the)? ?screen ?shots?", "screenshot"),
     (r"(?:show|go to)(?: me)?(?: the| my)? desktop|minimi[sz]e (?:all|everything|all windows)", "show_desktop"),
     (r"lock (?:the |my |this )?(?:computer|laptop|pc|screen|system)", "lock"),
     (r"(?:cancel|stop|don't)(?: the)? (?:shut ?down|restart)|(?:shut ?down|restart|reboot|turn off|switch off)(?: the| my| this)? ?(?:computer|laptop|pc|system)?", "power"),
@@ -1313,7 +1312,6 @@ RULES = [
     (rf"(?:create|make|add)(?: an?| the)?(?: new)? folder(?: called| named| with (?:the )?name)? (?P<what>.+?)(?: (?:in|on|inside)(?: the| my)? (?P<place>{FOLDER_WORD}|.+? folder))?", "create_folder"),
     (rf"(?:create|make|add)(?: an?| the)?(?: new)? folder(?: in| on| inside)(?: the| my)? (?P<place>{FOLDER_WORD})(?: called| named) (?P<what>.+)", "create_folder"),
     (rf"(?:what(?:'s| is| are)(?: the files)? (?:in|on|inside)|list|show(?: me)?(?: the)? files (?:in|on))(?: the| my)? (?P<what>{FOLDER_WORD})(?: folder)?", "list_folder"),
-    (r"(?:delete|remove|erase) (?P<what>.+)", "no_delete"),
     (r"(?:how much )?(?:free )?(?:storage|disk space|space|memory)(?: is| do i have)?(?: left| free| available)?(?: .*)?", "storage"),
     (r"(?:find|locate|where is|search for)(?: the| my)? (?:file|folder|document)(?: called| named)? (?P<what>.+)", "find_file"),
     (r"(?:open|show)(?: the| my)? (?:file|document|pdf|photo|picture)(?: called| named)? (?P<what>.+)|open (?P<what2>.+\.(?:pdf|docx?|pptx?|xlsx?|txt|jpe?g|png|csv|mp3|mp4|mkv))", "open_file"),

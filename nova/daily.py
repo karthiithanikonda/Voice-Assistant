@@ -169,7 +169,7 @@ class Daily:
 
     def recycle_bin(self, match) -> Reply:
         opened = windows.open_app("shell:RecycleBinFolder")
-        return Reply("Here is the recycle bin. I never delete files, so please empty it yourself." if opened else "I could not open the recycle bin.", kind="open", ok=opened)
+        return Reply("Here is the recycle bin. Please empty it yourself, because that cannot be undone." if opened else "I could not open the recycle bin.", kind="open", ok=opened)
 
     def sleep_computer(self, match) -> Reply:
         def run() -> Reply:

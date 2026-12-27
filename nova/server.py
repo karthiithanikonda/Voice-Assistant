@@ -146,6 +146,17 @@ def create_app(store: Store, on_exit=lambda: None, launch_command: str = "") -> 
     def alive():
         return {"app": "nova"}
 
+    @app.post("/switch")
+    def switch(request: Request):
+        """For the keys Ctrl+Alt+N. Another website cannot send this header without being asked first, and it is never allowed."""
+        if request.headers.get("x-nova") != "switch" or request.headers.get("origin"):
+            raise HTTPException(403)
+        store.set("enabled", not store.get("enabled"))
+        if hub.speaker:
+            hub.speaker.stop()
+        hub.notify({"type": "settings"})
+        return {"enabled": store.get("enabled")}
+
     @app.websocket("/ws")
     async def live(socket: WebSocket):
         origin = socket.headers.get("origin", "").removeprefix("http://")

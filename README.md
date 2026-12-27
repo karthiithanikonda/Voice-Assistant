@@ -29,9 +29,13 @@ Click it again, or say "stop listening", to pause. To stop everything, say "clos
 | | How |
 |---|---|
 | Disable | Say "disable", or press **Ctrl+Alt+N**, or right-click the circle and choose **Disable**, or click **On** at the bottom left of the page |
-| Enable | Press **Ctrl+Alt+N** again, or click **Turn on** on the page. If the page is closed, double-click `start.bat` to open it |
+| Enable | Press **Ctrl+Alt+N** again, or click **Turn on** on the page |
+
+**Ctrl+Alt+N** also works while the assistant is closed: it starts with only the small circle and listens at once. For this, the first start puts the shortcut "Nova on and off" in the Start menu. Delete that shortcut if you do not want the keys.
 
 While it is disabled the circle is hidden, the microphone is closed and no command is carried out. It cannot hear "enable" then, so use the keys or the page. It stays disabled after a restart until you enable it. Reminders wait, and come when you enable it. When it is enabled, the circle comes back and it listens at once.
+
+While it is off it needs almost nothing from the laptop.
 
 While a song or video plays, start with the name: "Nova, pause". The sound of the song gets lower while you speak. In a noisy room, turn on **Answer only to its name** in Settings.
 
@@ -53,6 +57,10 @@ While a song or video plays, start with the name: "Nova, pause". The sound of th
 | Work in any program | type hello · scroll down · new tab · go back · refresh the page · save the file · switch to Chrome · maximise the window · move the window to the left · print this page · open a private window |
 | WhatsApp | open WhatsApp, then: go to Shiva Kumar · send message hello how are you · yes. Or at once: send a message to Mahesh saying I am late |
 | Inside what is open | in a folder: open the physics notes · in Settings: search Bluetooth · on Flipkart: search shoes · on a page: click on Python tutorial |
+| Screenshots | take a screenshot · take a screenshot and save it in the projects folder as unit one |
+| Files | move the notes to documents · copy the essay to desktop · rename this file to marks · save this file in college as unit one · undo |
+| Delete | delete the notes file · delete all screenshots from downloads · yes · restore it |
+| Coding websites | open CodeChef courses · read the problem · explain this problem · give me a hint · another hint · check my code · next problem |
 | Files by topic | search the folder of my passport details · put all files related to deepfake in one folder |
 | Email and languages | write an email about leave · translate good morning to Telugu |
 | News and the day | brief me · what is the news · news about cricket · how is my laptop |
@@ -84,7 +92,8 @@ Commands, maths and basic coding answers need no key. With a free key from [Goog
 - A WhatsApp message is sent only after your yes. Emails are only written for you, and you press Send yourself.
 - Before it presses a button such as Pay, Delete, Post or Order, it asks.
 - Arranging, running a program, shutting down and closing all websites ask for a yes first.
-- Files are never deleted or overwritten. An arrangement can be undone.
+- Deleting asks for a yes and puts files in the Recycle Bin, where "restore it" gets them back. The main folders of Windows are never deleted. Nothing is overwritten, and moving, renaming and arranging can be undone.
+- On coding websites it is a tutor: it reads, explains, gives hints and finds mistakes. It does not write or hand in graded answers.
 - The assistant only controls the computer it runs on. Somebody who downloads this code controls their own computer, never yours. Nothing on your computer is reachable from outside.
 - The server only answers this computer, and only its own page. Other websites and other computers are refused.
 - Tasks, notes, settings and the conversation stay on this computer, in `%LOCALAPPDATA%\NovaAssistant`. The Gemini key is locked with your Windows account.

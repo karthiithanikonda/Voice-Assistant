@@ -25,9 +25,10 @@ WINDOWS = sys.platform == "win32"
 
 
 class Bar:
-    def __init__(self, hub: Hub, brain: Brain, store: Store, open_page, quit_app):
+    def __init__(self, hub: Hub, brain: Brain, store: Store, open_page, quit_app, own_keys: bool = True, listen: bool = False):
         self.hub, self.brain, self.store = hub, brain, store
         self.open_page, self.quit_app = open_page, quit_app
+        self.own_keys = own_keys  # whether Ctrl+Alt+N is ours, and not a shortcut of Windows
         self.events: queue.Queue[dict] = queue.Queue()
         self.state, self.message, self.shown, self.small = "idle", "", False, True
         self.open_until = 0.0
@@ -35,13 +36,13 @@ class Bar:
         self.pages, self.visible, self.away_since = 0, 0, time.monotonic()
         self.busy = threading.Lock()  # one spoken command at a time
         self.told = None  # what the page knows about the microphone
-        self.enabled = store.get("enabled")
+        self.enabled, self.mode = store.get("enabled"), store.get("bar_mode")
         self.speaker = Speaker(store.get("voice_rate"))
         self._screen()
         hub.listeners.append(self.events.put)
         self.ears = hub.ears = Ears(self.speaker, lambda: store.get("language"), self._heard, self._talking, self._problem, data_dir() / "volumes.json")
         hub.speaker = self.speaker
-        if self.enabled and store.get("hands_free"):
+        if self.enabled and (listen or store.get("hands_free")):
             self.ears.turn(True)
         if WINDOWS:
             threading.Thread(target=self._hotkey, name="hotkey", daemon=True).start()
@@ -234,8 +235,6 @@ class Bar:
         self.speaker.stop()
         self.store.set("enabled", on)
         self.hub.notify({"type": "settings"})  # comes back to this window too
-        if on and self.store.get("speak"):
-            self.speaker.say(f"{self.brain.name} is on.")
 
     def _follow_switch(self) -> None:
         """While it is disabled there is no circle, the microphone is closed and nothing is carried out."""
@@ -243,6 +242,8 @@ class Bar:
         if on == self.enabled:
             return
         self.enabled = on
+        if on and self.store.get("speak"):
+            self.speaker.say(f"{self.brain.name} is on.")
         self.ears.turn(on)
         self.state, self.message = ("ready", f"{self.brain.name} is on. I am listening.") if on else ("idle", "")
         if on:
@@ -302,7 +303,7 @@ class Bar:
         from ctypes import wintypes
 
         user32 = ctypes.windll.user32
-        for number, letter in ((1, "V"), (2, "N")):
+        for number, letter in ((1, "V"), (2, "N"))[: 2 if self.own_keys else 1]:
             if not user32.RegisterHotKey(None, number, 0x4003, ord(letter)):  # Ctrl, Alt, no repeat
                 log.warning("Ctrl+Alt+%s is used by another program", letter)
         message = wintypes.MSG()
@@ -315,7 +316,7 @@ class Bar:
     def _wanted(self) -> bool:
         if not self.enabled:
             return False
-        mode = self.store.get("bar_mode")
+        mode = self.mode
         if mode in ("off", "always"):
             return mode == "always"
         away = not self.pages if mode == "closed" else not self.visible
@@ -352,6 +353,7 @@ class Bar:
             self._open(20)
             self._layout()
         elif kind == "settings":
+            self.mode = self.store.get("bar_mode")
             self._follow_switch()
             self._layout()
         elif kind == "said":
@@ -402,12 +404,13 @@ class Bar:
             self.open_until = max(self.open_until, time.monotonic() + STAYS_OPEN)
         elif not self.small and time.monotonic() > self.open_until:
             self._resize(True)
-        if self.shown and WINDOWS and time.monotonic() - self.raised > 1:
+        if self.shown and WINDOWS and time.monotonic() - self.raised > 2:
             self.raised = time.monotonic()  # other programs that stay on top must not cover it
             ctypes.windll.user32.SetWindowPos(self.window, ctypes.c_void_p(-1), 0, 0, 0, 0, 0x13)
         if self.shown and self.state != "idle":
             self._ring()
-        self.root.after(40 if self.state != "idle" else 120, self._tick)
+        # Move quickly only while something happens, so that the laptop has nothing to do the rest of the time.
+        self.root.after(400 if not self.enabled else 40 if self._pressed or self.state not in ("idle", "ready") else 120, self._tick)
 
     def run(self) -> None:
         self._tick()

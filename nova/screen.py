@@ -15,7 +15,8 @@ log = logging.getLogger(__name__)
 BUTTON, CHECK, COMBO, EDIT, LINK, ITEM, MENU_ITEM, TAB, TREE_ITEM, TEXT, GRID, DATA_ITEM = (
     50000, 50002, 50003, 50004, 50005, 50007, 50011, 50019, 50024, 50020, 50028, 50029,
 )  # fmt: skip
-_NAME, _KIND, _INVOKE, _VALUE, _SELECT = 30005, 30003, 10000, 10002, 10010
+DOCUMENT = 50030
+_NAME, _KIND, _INVOKE, _VALUE, _SELECT, _WORDS = 30005, 30003, 10000, 10002, 10010, 10014
 _here = threading.local()
 
 
@@ -116,6 +117,18 @@ def page_address(handle) -> str:
     except Exception as error:
         log.info("No address: %s", type(error).__name__)
         return ""
+
+
+def page_text(handle) -> str:
+    """The words of the page that a browser shows, without touching its selection."""
+    try:
+        for page in controls(handle, DOCUMENT):
+            pattern = page._pattern(_WORDS, "Text")
+            if pattern and (text := (pattern.DocumentRange.GetText(60_000) or "").strip()):
+                return re.sub(r"\n\s*\n\s*", "\n\n", text.replace("\r", "\n").replace("\ufffc", " "))
+    except Exception as error:
+        log.info("No page text: %s", type(error).__name__)
+    return ""
 
 
 def named(handle, said: str, *kinds: int, least: float = 0.9) -> Control | None:

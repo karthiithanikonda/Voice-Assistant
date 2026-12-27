@@ -6,15 +6,18 @@ import json
 import logging
 import os
 import re
+import struct
 import subprocess
 import sys
 import threading
 import time
+import zlib
 
 log = logging.getLogger("nova.windows")
 WINDOWS = sys.platform == "win32"
 HIDDEN = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 BROWSERS = {"chrome.exe", "msedge.exe", "brave.exe", "firefox.exe", "opera.exe", "vivaldi.exe"}
+KEY_LINK = os.path.expandvars(r"%AppData%\Microsoft\Windows\Start Menu\Programs\Nova on and off.lnk")
 PAGE_TITLE = "Nova voice assistant"  # the title of our own page, see index.html
 
 if WINDOWS:
@@ -257,7 +260,7 @@ def close_browsers() -> int:
 KEYS = {
     "ctrl": 0x11, "shift": 0x10, "alt": 0x12, "win": 0x5B, "tab": 0x09, "w": 0x57, "t": 0x54, "d": 0x44, "left": 0x25, "right": 0x27,
     "up": 0x26, "down": 0x28, "home": 0x24, "end": 0x23, "page_up": 0x21, "page_down": 0x22, "enter": 0x0D, "escape": 0x1B, "space": 0x20,
-    "backspace": 0x08, "delete": 0x2E, "a": 0x41, "c": 0x43, "b": 0x42, "f": 0x46, "h": 0x48, "i": 0x49, "j": 0x4A, "n": 0x4E, "p": 0x50, "u": 0x55, "y": 0x59, "z": 0x5A, "l": 0x4C, "s": 0x53, "v": 0x56, "x": 0x58, "f5": 0x74, "f11": 0x7A, "plus": 0xBB, "minus": 0xBD,
+    "backspace": 0x08, "delete": 0x2E, "a": 0x41, "c": 0x43, "b": 0x42, "f": 0x46, "h": 0x48, "i": 0x49, "j": 0x4A, "n": 0x4E, "p": 0x50, "u": 0x55, "y": 0x59, "z": 0x5A, "l": 0x4C, "s": 0x53, "v": 0x56, "x": 0x58, "f5": 0x74, "f11": 0x7A, "f12": 0x7B, "plus": 0xBB, "minus": 0xBD,
     "printscreen": 0x2C, "mute": 0xAD, "volume_down": 0xAE, "volume_up": 0xAF, "next": 0xB0, "previous": 0xB1, "play_pause": 0xB3,
 }  # fmt: skip
 EXTENDED = {"win", "left", "right", "up", "down", "home", "end", "page_up", "page_down", "delete", "printscreen", "mute", "volume_down", "volume_up", "next", "previous", "play_pause"}
@@ -560,11 +563,7 @@ def _explorer():
     if not window or window["class"] != "CabinetWClass":
         return None
     try:
-        import comtypes
-        import comtypes.client
-
-        comtypes.CoInitialize()
-        shell = comtypes.client.CreateObject("Shell.Application", dynamic=True)
+        shell = _shell()
         opened = [item for item in (shell.Windows().Item(number) for number in range(shell.Windows().Count)) if item and item.HWND == window["handle"]]
         # A window can have several tabs. The one in front gives the window its title.
         for item in opened:
@@ -687,10 +686,138 @@ def memory_used() -> int | None:
     return status.load if WINDOWS and kernel32.GlobalMemoryStatusEx(ctypes.byref(status)) else None
 
 
-def screenshot() -> bool:
-    """Windows saves the picture in Pictures, Screenshots."""
-    press("win", "printscreen")
-    return WINDOWS
+def capture(path) -> bool:
+    """Save a picture of the whole screen as a PNG file."""
+    if not WINDOWS:
+        return False
+    left, top, width, height = (user32.GetSystemMetrics(number) for number in (76, 77, 78, 79))  # all screens together
+    gdi = ctypes.windll.gdi32
+    user32.GetDC.restype = gdi.CreateCompatibleDC.restype = gdi.CreateCompatibleBitmap.restype = gdi.SelectObject.restype = ctypes.c_void_p
+    screen = ctypes.c_void_p(user32.GetDC(None))
+    memory, picture = ctypes.c_void_p(gdi.CreateCompatibleDC(screen)), ctypes.c_void_p(gdi.CreateCompatibleBitmap(screen, width, height))
+    before = ctypes.c_void_p(gdi.SelectObject(memory, picture))
+    try:
+        copied = gdi.BitBlt(memory, 0, 0, width, height, screen, left, top, 0x40CC0020)  # with windows that are see-through
+        gdi.SelectObject(memory, before)
+        row = (width * 3 + 3) & ~3
+        header = struct.pack("<IiiHHIIiiII", 40, width, -height, 1, 24, 0, row * height, 0, 0, 0, 0)
+        colours = ctypes.create_string_buffer(row * height)
+        if not copied or not gdi.GetDIBits(memory, picture, 0, height, colours, ctypes.create_string_buffer(header, 40), 0):
+            return False
+    finally:
+        gdi.DeleteObject(picture)
+        gdi.DeleteDC(memory)
+        user32.ReleaseDC(None, screen)
+    data = bytearray(colours.raw)
+    data[0 : row * height], rows = data, bytearray()
+    for at in range(0, row * height, row):
+        line = data[at : at + width * 3]
+        line[0::3], line[2::3] = line[2::3], line[0::3]  # Windows keeps blue first
+        rows += b"\0" + line
+    part = lambda kind, body: struct.pack(">I", len(body)) + kind + body + struct.pack(">I", zlib.crc32(kind + body))  # noqa: E731
+    with open(path, "wb") as file:
+        file.write(b"\x89PNG\r\n\x1a\n" + part(b"IHDR", struct.pack(">IIBBBBB", width, height, 8, 2, 0, 0, 0)) + part(b"IDAT", zlib.compress(rows, 3)) + part(b"IEND", b""))
+    return True
+
+
+class _FileWork(ctypes.Structure):
+    _fields_ = [
+        ("window", ctypes.c_void_p), ("what", ctypes.c_uint), ("source", ctypes.c_void_p), ("target", ctypes.c_void_p), ("flags", ctypes.c_ushort),
+        ("stopped", ctypes.c_int), ("names", ctypes.c_void_p), ("title", ctypes.c_wchar_p),
+    ]  # fmt: skip
+
+
+def recycle(paths: list[str]) -> bool:
+    """Put files or folders in the Recycle Bin. Windows warns when something is too big for it, instead of deleting it for good."""
+    if not WINDOWS or not paths:
+        return False
+    source = ctypes.create_unicode_buffer("\0".join(paths) + "\0")
+    # 0x40: with undo, 0x10: we have asked already, 0x4: no progress window, 0x4000: warn before deleting for good
+    work = _FileWork(None, 3, ctypes.cast(source, ctypes.c_void_p), None, 0x4054, 0, None, None)
+    return ctypes.windll.shell32.SHFileOperationW(ctypes.byref(work)) == 0 and not work.stopped
+
+
+def _shell():
+    import comtypes
+    import comtypes.client
+
+    comtypes.CoInitialize()
+    return comtypes.client.CreateObject("Shell.Application", dynamic=True)
+
+
+def restore(paths: list[str]) -> None:
+    """Put things from the Recycle Bin back where they were."""
+    if not WINDOWS:
+        return
+    try:
+        wanted = {os.path.normcase(path) for path in paths}
+        items = _shell().NameSpace(10).Items()
+        for item in [items.Item(number) for number in range(items.Count)]:
+            was_in = item.ExtendedProperty("System.Recycle.DeletedFrom") or ""
+            # The shown name can miss its ending, so the ending comes from the file in the bin.
+            name, ending = item.Name, os.path.splitext(item.Path)[1]
+            place = os.path.normcase(os.path.join(was_in, name if name.lower().endswith(ending.lower()) else name + ending))
+            if place in wanted:
+                wanted.discard(place)
+                item.InvokeVerb("undelete")
+        stop = time.monotonic() + 4
+        while time.monotonic() < stop and not all(os.path.exists(path) for path in paths):
+            time.sleep(0.2)
+    except Exception:
+        log.exception("Could not restore from the Recycle Bin")
+
+
+def selected_files() -> list[str]:
+    """What is selected in the File Explorer window in front."""
+    item = _explorer()
+    try:
+        chosen = item.Document.SelectedItems() if item else None
+        return [chosen.Item(number).Path for number in range(chosen.Count)] if chosen else []
+    except Exception:
+        log.exception("Could not ask File Explorer for the selection")
+        return []
+
+
+def save_as(folder, name: str) -> str | None:
+    """Save what is in the front window in a folder. Returns the name of the new file."""
+    from . import screen
+
+    window = front_window()
+    if not window:
+        return None
+    program = window["program"]
+    if program in ("winword.exe", "excel.exe", "powerpnt.exe"):
+        keys("f12")
+    elif program in BROWSERS:
+        keys("ctrl", "s")
+    else:
+        keys("ctrl", "shift", "s")
+    stop = time.monotonic() + 6
+    while time.monotonic() < stop:
+        time.sleep(0.25)
+        dialog = user32.GetForegroundWindow()
+        kind = ctypes.create_unicode_buffer(64)
+        user32.GetClassNameW(dialog, kind, 64)
+        if kind.value != "#32770" or not (box := screen.control(dialog, r"^file name", screen.EDIT)):
+            continue
+        offered = os.path.basename(box.text)
+        name = name or offered
+        if not name:
+            return None
+        if "." not in name[-6:]:
+            name += os.path.splitext(offered)[1]
+        before = set(os.listdir(folder))
+        if not screen.fill(box, os.path.join(str(folder), name), dialog):
+            return None
+        press("enter")
+        until = time.monotonic() + 5  # a file with that name makes Windows ask, and then the student decides
+        while time.monotonic() < until:
+            time.sleep(0.25)
+            new = [found for found in set(os.listdir(folder)) - before if found.lower().startswith(os.path.splitext(name)[0].lower())]
+            if new:
+                return new[0]
+        return None
+    return None
 
 
 def show_desktop() -> bool:
@@ -710,6 +837,27 @@ def power(action: str) -> bool:
         return subprocess.run(["rundll32.exe", "powrprof.dll,SetSuspendState", "0,1,0"], capture_output=True, creationflags=HIDDEN).returncode == 0
     options = {"shutdown": ["/s", "/t", "60"], "restart": ["/r", "/t", "60"], "cancel": ["/a"]}[action]
     return subprocess.run(["shutdown", *options], capture_output=True, timeout=10, creationflags=HIDDEN).returncode == 0
+
+
+def add_key(command: str, arguments: str, folder: str) -> bool:
+    """Put a shortcut with the keys Ctrl+Alt+N in the Start menu. Windows runs it also while the assistant is closed."""
+    if not WINDOWS:
+        return False
+    try:
+        import comtypes
+        import comtypes.client
+
+        comtypes.CoInitialize()
+        link = comtypes.client.CreateObject("WScript.Shell", dynamic=True).CreateShortcut(KEY_LINK)
+        wanted = (command, arguments, "Alt+Ctrl+N")
+        if (link.TargetPath, link.Arguments, link.Hotkey) != wanted:
+            link.TargetPath, link.Arguments, link.Hotkey = command, arguments, "Ctrl+Alt+N"
+            link.WorkingDirectory, link.WindowStyle, link.Description = folder, 7, "Turn the voice assistant on and off"
+            link.Save()
+        return True
+    except Exception:
+        log.exception("The keys Ctrl+Alt+N only work while the assistant runs")
+        return False
 
 
 def start_with_windows(enabled: bool, command: str) -> bool:
