@@ -194,6 +194,7 @@ class Sound:
         return [session for session in AudioUtilities.GetAllSessions() if session.ProcessId not in (0, os.getpid())]
 
     def lower(self) -> None:
+        """Turn other programs almost off, so that only the assistant and the student can be heard."""
         if self._lowered or not self.usable:
             return
         try:
@@ -201,7 +202,7 @@ class Sound:
             # Windows remembers the volume of each program, so it must come back even after a crash.
             self._keep.write_text(json.dumps({session.InstanceIdentifier: volume for session, volume in self._lowered}))
             for session, volume in self._lowered:
-                session.SimpleAudioVolume.SetMasterVolume(volume * 0.15, None)
+                session.SimpleAudioVolume.SetMasterVolume(volume * 0.06, None)
         except Exception:
             log.exception("Could not turn the music down")
 
@@ -285,6 +286,9 @@ class Ears:
                         sound.lower()
                     if not own:
                         self._talking(was)
+                    quiet_since = time.monotonic()
+                if self._speaker.busy.is_set():
+                    sound.lower()
                     quiet_since = time.monotonic()
                 if not was and time.monotonic() - quiet_since > 0.5:
                     sound.restore()

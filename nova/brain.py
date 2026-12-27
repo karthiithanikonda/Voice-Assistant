@@ -21,6 +21,8 @@ from .inside import MESSAGE, ONLY_IN_CHAT, Inside
 from .inside import RULES as INSIDE_RULES
 from .manage import RULES as MANAGE_RULES
 from .manage import SHOT, Manage
+from .player import RULES as PLAYER_RULES
+from .player import Player
 from .programs import CODE, Programs
 from .programs import RULES as PROGRAM_RULES
 from .store import Store, now
@@ -29,7 +31,7 @@ from .study import Study
 from .text import Reply, digits, plain, strip_wake, tidy
 
 log = logging.getLogger("nova.brain")
-VERBS = r"(?:open|close|play|search|set|remind|add|take|show|mute|unmute|increase|decrease|create|make|arrange|start|launch|visit|go to|turn|google|tell|minimi[sz]e|maximi[sz]e|lock|pause|type|write|press|scroll|switch|read|translate|send|refresh|copy|paste|give|brief|message|click|find|show|tap|delete|remove|move|rename|save|restore|capture|explain|check|debug)"
+VERBS = r"(?:open|close|play|search|set|remind|add|take|show|mute|unmute|increase|decrease|create|make|arrange|start|launch|visit|go to|turn|google|tell|minimi[sz]e|maximi[sz]e|lock|pause|type|write|press|scroll|switch|read|translate|send|refresh|copy|paste|give|brief|message|click|find|show|tap|delete|remove|move|rename|save|restore|capture|explain|check|debug|skip|forward|rewind|replay|resume|hide|bring|ask|clear)"
 # What follows these words belongs to them, even when it contains "and open".
 MYSELF = r"(?:(?:in)?nova|yourself|(?:the |your )?(?:voice )?assistant|(?:the |your )?(?:icon|circle))"
 ENABLE = rf"(?:enable|activate)(?: {MYSELF})?(?: now)?|(?:turn|switch) on(?: {MYSELF})?|(?:turn|switch) {MYSELF} on|show (?:the |your )?(?:icon|circle)"
@@ -93,7 +95,7 @@ NO_WINDOW = "Click the window you want first. Then tell me from the circle at th
 GONE = "I could not do that. It only works on Windows."
 
 
-class Brain(Inside, Manage, Study, Daily, Programs):
+class Brain(Inside, Player, Manage, Study, Daily, Programs):
     marks = MARKS
 
     def __init__(self, store: Store, notify: Callable[[dict], None] = lambda event: None):
@@ -113,7 +115,7 @@ class Brain(Inside, Manage, Study, Daily, Programs):
         self._chat: tuple[float, str] | None = None  # the person whose chat was opened last
         self._people: dict[str, str] = {}  # which contact a spoken name meant, until Nova is closed
         self._message_to: tuple[float, str] | None = None  # who gets the next sentence, after "what shall I write?"
-        self._rules = [(re.compile(pattern, re.I), getattr(self, name)) for pattern, name in STUDY_RULES + PROGRAM_RULES + INSIDE_RULES + DAILY_RULES + RULES + MANAGE_RULES]
+        self._rules = [(re.compile(pattern, re.I), getattr(self, name)) for pattern, name in STUDY_RULES + PLAYER_RULES + PROGRAM_RULES + INSIDE_RULES + DAILY_RULES + RULES + MANAGE_RULES]
 
     # Entry point
 
@@ -288,7 +290,12 @@ class Brain(Inside, Manage, Study, Daily, Programs):
                 return [text[: last.start()], text[last.end() :]]  # what a program must do can contain "and open"
         if re.match(WRITES + r"\b", text, re.I) or re.fullmatch(CODE, text, re.I):
             return [text]
+        if re.match(r"(?:open|search|ask|go to|use)\b.*\b(?:chat ?gpt|google)\b", text, re.I) and next((True for pattern, action in self._rules if action.__name__ in ("ask_chatgpt", "ask_google") and pattern.fullmatch(text)), False):
+            return [text]
         text = self._without_false_start(text)
+        if several := re.fullmatch(r"(?:open|launch|start) (.+?(?:,| and ).+)", text, re.I):
+            if all(self._known(re.sub(r"^(?:the|my) ", "", piece, flags=re.I)) for piece in re.split(r"\s*(?:,|\band\b)\s*", several[1]) if piece):
+                return [text]
         if chat := re.fullmatch(r"(open|launch|start)(?: the| my)? (whats ?app)(?: app)?,? (?:and (?:then )?|then )?((?:send|message|search|find|open|go to|type|tell|click)\b.+)", text, re.I):
             return [f"open {chat[2]}", re.sub(r"^(send(?: an?| the)?) (message|msg)", r"\1 \2", chat[3])]
         if last := re.search(rf"\s*(?:,|\band then\b|\bthen\b|\band\b)\s+(?={WRITES}\b)", text, re.I):

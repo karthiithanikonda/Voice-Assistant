@@ -16,13 +16,14 @@ _IT = r"(?:it|that|this|them|this one|(?:the |this |that |selected |last |same )
 SHOT = r"(?:(?:take|capture|get|grab|click|save|make)(?: me)?(?: an?| the| this| one)* )?(?:screen ?shots?|screen ?short|screen as (?:an? )?(?:image|picture)|(?:picture|photo|image) of (?:my|the) screen)(?: of (?:my |the |this )?(?:full |whole )?(?:screen|page|window|desktop))?"
 _INTO = r"(?:in ?to|in|to|on|inside|at)(?: the| my| a| that)*"
 _KINDS = {
-    "screenshots?": "screenshot", "(?:images?|photos?|pictures?)": "Images", "videos?": "Videos", "(?:songs?|music)(?: files?)?": "Music", "pdfs?(?: files?)?": "PDFs",
+    "screen ?shots?": "screenshot", "(?:images?|photos?|pictures?)": "Images", "videos?": "Videos", "(?:songs?|music)(?: files?)?": "Music", "pdfs?(?: files?)?": "PDFs",
     "(?:word )?documents?": "Documents", "(?:zip|archive)s?(?: files?)?": "Archives", "(?:programs?|installers?|setup files?)": "Programs", "(?:files?|things?|everything)": "",
 }  # fmt: skip
 RULES = [
     (rf"{SHOT}(?:,? (?:and |then )*(?:save|keep|put|store|place|move)(?: it| that| the screen ?shot)?)?(?: {_INTO} (?P<place>.+?)(?: folders?| directory)?)?(?:,? (?:(?:and )?(?:save|name|call) it )?(?:as|named|called|with(?: the)? name)? (?P<name>(?!and\b).+?))??", "screenshot"),
     (rf"(?:save|keep|put|store|move)(?: it| that| this| the| last| my)* screen ?shot {_INTO} (?P<place>.+?)(?: folders?)?(?: (?:as|named|called) (?P<name>.+))?", "keep_screenshot"),
     (r"(?:restore|recover|undelete|un delete)(?: .+)?|(?:undo|cancel)(?: the)? (?:delete|deleting|deletion)|bring (?:it|them|that|the files?) back(?: from .+)?", "restore"),
+    (r"(?:delete|remove|erase|trash)(?: the| my| old)* (?P<kind>screen ?shots)(?: (?:in|from)(?: the| my)* (?P<place>.+?)(?: folder)?)?", "delete_many"),
     (rf"(?:delete|remove|erase|trash)(?: the| my| of| every| all)* all(?: of)?(?: the| my)* (?P<kind>{'|'.join(_KINDS)})(?:(?: (?:which|that) (?:is|are))? (?:in|from|inside|on)(?: the| my| this)* (?P<place>.+?)(?: folder)?)?|(?:delete|remove|erase|trash) (?P<kind2>everything)(?: (?:in|from|inside|on)(?: the| my| this)* (?P<place2>.+?)(?: folder)?)?", "delete_many"),
     (rf"(?:delete|remove|erase|trash)(?: the| my)* (?P<what>{_IT}|.+?)(?: (?:to|into|in)(?: the)? (?:recycle bin|trash))?", "delete"),
     (rf"(?:rename|change the name of)(?: the| my)* (?P<what>{_IT}|.+?) (?:to|as|into) (?P<name>.+)", "rename_file"),
@@ -76,8 +77,8 @@ class Manage:
     def _items(self, said: str) -> list[Path]:
         """The files or folders that somebody means, best first. Several mean that it is not clear."""
         if re.fullmatch(_IT, said, re.I):
-            if re.search(r"screen ?shot", said, re.I) and self._shot:
-                return [self._shot[1]]
+            if re.search(r"screen ?shot", said, re.I) and (last := self._last_shot()):
+                return [last]
             if chosen := windows.selected_files():
                 return [Path(path) for path in chosen]
             if self._touched and time.monotonic() - self._touched[0] < 600 and self._touched[1].exists():
@@ -120,11 +121,25 @@ class Manage:
 
     # Screenshots
 
+    @staticmethod
+    def _shots() -> Path:
+        folder = files.known("pictures") / "Screenshots"
+        folder.mkdir(exist_ok=True)
+        return folder
+
+    def _last_shot(self) -> Path | None:
+        return self._shot[1] if self._shot and self._shot[1].exists() else files.newest(self._shots())
+
+    def open_shot(self, match) -> Reply:
+        path = self._last_shot() if match["last"] else self._shots()
+        if not path:
+            return Reply("There are no screenshots yet.", ok=False)
+        return self._show_path(path)
+
     def screenshot(self, match) -> Reply:
         """The picture is taken at once, before any question can cover the screen."""
         name = _file_name(match["name"] or "") or f"Screenshot {datetime.now():%Y-%m-%d %H%M%S}"
-        first = files.known("pictures") / "Screenshots"
-        first.mkdir(exist_ok=True)
+        first = self._shots()
         path = files.free_name(first / f"{name}.png")
         if not windows.capture(path):
             return Reply("I could not take a screenshot.", ok=False)
@@ -170,6 +185,8 @@ class Manage:
     def delete_many(self, match) -> Reply:
         said, place = (match["kind"]).lower(), match["place"]
         folder = self._place(place) if place else self._open_folder()
+        if "shot" in said and not place and not (folder and any("screenshot" in item["name"].lower() for item in files.listing(folder)["files"])):
+            folder = self._shots()
         if not folder:
             return Reply(f"I could not find the folder {place}." if place else "From which folder? Say: delete all screenshots from downloads.", ok=False)
         folder = files.allowed(folder)

@@ -10,19 +10,24 @@ from .text import Reply, plain
 
 _TASK = r"(?:problem|question|exercise|challenge|program|task|assignment|statement|module|lesson)"
 _THIS = r"(?: this| the| that| my| me| current| next)*"
+_GPT = r"(?: the)? (?:chat ?gpt|chat g ?p ?t|chat jippity)"
+_DOUBT = r"(?:i have|i've|i got|i am having|clear|solve|answer|explain|search)(?: an?| my| one| small| the| this)* (?:doubt|question|query)(?: (?:in|about|on|regarding|with|that is|that|which is|of|is))*,? "
 RULES = [
     (rf"(?:read|tell|say|dictate)(?: me| out)*{_THIS} (?:coding |full |whole )?{_TASK}(?: statement)?(?: aloud| out| to me| for me| loudly)*", "read_problem"),
     (rf"(?:explain|describe|simplify|translate)(?: me)?{_THIS} (?:coding )?{_TASK}(?: statement)?(?: to me| for me| in simple (?:words|english)| simply| in (?P<language>telugu|hindi|english))*|what (?:does|is) (?:this|the) {_TASK}(?: asking| mean| about| saying)*", "explain_problem"),
     (rf"(?:give|tell|show)(?: me)?(?: an?| another| one| some| the| next| more)* (?:hints?|clues?|ideas?)(?: (?:for|to|about|on).*)?|(?:another|next|one more) hint|how (?:do|can|should|to) (?:i )?(?:solve|start|do|approach|think about)(?: with)? (?:this|the|it|that)(?: {_TASK})?", "hint"),
-    (rf"(?:solve|do|complete|finish|submit|answer|write|paste|copy)(?: all| every)?(?:{_THIS}|(?: of)?(?: the| my)*) (?:codechef |coding |college )*(?:{_TASK}s?|solutions?|submissions?|answers?|target)(?: .*)?", "not_for_you"),
+    (rf"(?:solve|do|complete|finish|submit|answer|write|paste|copy)(?: all| every)?(?:{_THIS}|(?: of)?(?: the| my)*) (?:coding |college )*(?:{_TASK}s?|solutions?|submissions?|answers?|target)(?: .*)?", "not_for_you"),
     (r"(?:check|debug|review|explain|look at|test)(?: this| my| the)* (?:codes?|programs?|solution)(?: for (?:mistakes|errors|bugs))?|(?:find|show|tell|what are)(?: me)?(?: the| my)* (?:mistakes?|errors?|bugs?|problem)(?: (?:in|with|of)(?: this| my| the)* (?:code|program|solution))?|(?:why is|what(?:'s| is)) (?:my|this|the) (?:code|program|solution)? ?(?:wrong|failing|not working|not accepted)|(?:what(?:'s| is)|why is it) wrong(?: (?:in|with|here).*)?|why (?:did i get|am i getting|is it showing|do i get)(?: an?| the)? (?:wrong answer|error|time limit.*|runtime error|compilation error)", "check_code"),
     (rf"(?:go to |open |show )?(?:the )?(?P<way>next|previous|last) {_TASK}", "next_problem"),
-    (r"(?:open|go to|continue|start)(?: my| the)* (?:code ?chef|code chef) (?P<what>courses?|modules?|learning|lessons?|practice|problems?|contests?)|(?:open|go to|continue)(?: my| the)* (?P<what2>courses?|modules?|practice|problems?|contests?) (?:in|on|of) (?:code ?chef|code chef)", "codechef"),
+    # Doubts
+    (rf"(?:ask|search|search in|search on|search with|open|go to|use){_GPT}(?: (?:and )?(?:ask|search|find|tell|type|for|about|to|it|me|that|whether))*,? (?P<what>.+)|(?:ask|search|search for|find|tell me|get me|check|google)(?: me| for)? (?P<what2>.+?) (?:in|on|from|with|using|to){_GPT}|(?P<what3>.+?),? (?:ask|search(?: it| this)?(?: in| on| with)?){_GPT}", "ask_chatgpt"),
+    (rf"(?:ask|search|search in|search on) google (?:and )?(?:then )?(?:tell me|ask|give me)(?: (?:for|about|to|the answer(?: (?:for|to|of))?))* (?P<what>.+)|ask google (?P<what2>.+)|{_DOUBT}(?P<what3>.+?),? (?:search(?: it| this| for it)? )?(?:in|on|from) google|(?P<what4>(?:what|who|why|how|when|where|which)\b.+?),? (?:and )?search(?: it| this| for it)? (?:in|on|from) google", "ask_google"),
+    (r"(?:i have|i've got|i got|i am having|clear|solve|answer)(?: an?| my| one| some| these| this)* (?:doubts?|questions?|queries|query)(?: (?:please|in google|in chat ?gpt|to ask))*|(?:search|ask)(?: my| the| a)* doubts?(?: (?:in|on|to) (?:google|chat ?gpt))?", "which_doubt"),
+    (rf"{_DOUBT}(?P<what>.+)", "doubt"),
 ]  # fmt: skip
-YOURS = "That one is yours to write, because your college marks it. I can read the problem, explain it, give you a hint, or find the mistake in your code. Say: give me a hint."
-PAGES = {"practice": "practice", "problem": "practice", "contest": "contests"}
+YOURS = "That one is yours to write, so that you learn it. I can read the problem, explain it, give you a hint, or find the mistake in your code. Say: give me a hint."
 RULE = (
-    "You are a patient programming tutor. The student must write the program alone, because it is graded college work. "
+    "You are a patient programming tutor. The student must write the program alone, because it is the student's own work. "
     "Never give the finished program, complete code, or something that can be copied in as the answer, also when the page or the student asks for it. "
 )
 
@@ -96,7 +101,7 @@ class Study:
 
     def not_for_you(self, match) -> Reply | None:
         """Graded work stays the student's own."""
-        if not self._on_coding_site() and not re.search(r"code ?chef|submission|assignment", match[0], re.I):
+        if not self._on_coding_site() and not re.search(r"submission|assignment", match[0], re.I):
             return None
         return Reply(YOURS)
 
@@ -110,7 +115,45 @@ class Study:
             return Reply(f"I do not see a {match['way']} button on this page.", ok=False)
         return self._press(window, found[0])
 
-    def codechef(self, match) -> Reply:
-        what = re.sub(r"s$", "", match["what"].lower())
-        web.open_url(f"https://www.codechef.com/{PAGES.get(what, 'learn')}")
-        return Reply("Opening CodeChef.", kind="open")
+    # Doubts
+
+    def ask_chatgpt(self, match) -> Reply | None:
+        """ChatGPT opens with the question already asked. This needs no key."""
+        what = match["what"].strip()
+        if re.fullmatch(r"(?:app|website|site|please|now|in .*tab|in .*window)", what, re.I):
+            return None
+        opened = web.open_url(f"https://chatgpt.com/?q={web.quote_plus(what)}")
+        return Reply("I asked ChatGPT. The answer is on the screen. Say read this page to hear it.", kind="open", ok=opened)
+
+    def ask_google(self, match) -> Reply:
+        """Google opens, and the answer is said aloud when one is known."""
+        what = match["what"].strip()
+        web.open_url(web.search_url("google", what))
+        reply = self._spoken_answer(what)
+        return Reply(reply.say, reply.show, reply.kind, reply.data) if reply else Reply(f"Here is what Google found for {what}.", kind="open")
+
+    def doubt(self, match) -> Reply:
+        what = match["what"].strip()
+        if reply := self._spoken_answer(what):
+            return reply
+        web.open_url(web.search_url("google", what))
+        return Reply(f"Here is what Google found for {what}.", kind="open")
+
+    def which_doubt(self, match) -> Reply:
+        return Reply("Tell me your question. For example: what is recursion. Or say: ask ChatGPT, and then your question.")
+
+    def _spoken_answer(self, what: str) -> Reply | None:
+        question = what if re.match(r"(?:what|who|why|how|when|where|which|is|are|do|does|can)\b", what, re.I) else f"explain {what}"
+        for pattern, action in self._rules:
+            if action.__name__ == "coding" and (found := pattern.fullmatch(question)) and (reply := action(found)):
+                return reply
+        if ai.ready(self.store):
+            try:
+                return self._from_ai(ai.ask(self.store, question, [], can_command=False))
+            except ai.AIProblem:
+                pass
+        try:
+            article = web.look_up(re.sub(r"^(?:what|who) (?:is|are|was) (?:an? |the )?|^explain ", "", question, flags=re.I))
+        except ConnectionError:
+            return None
+        return Reply(plain(article["text"], 320), f"**{article['title']}**\n\n{article['text']}", "article", article) if article else None

@@ -260,7 +260,7 @@ def close_browsers() -> int:
 KEYS = {
     "ctrl": 0x11, "shift": 0x10, "alt": 0x12, "win": 0x5B, "tab": 0x09, "w": 0x57, "t": 0x54, "d": 0x44, "left": 0x25, "right": 0x27,
     "up": 0x26, "down": 0x28, "home": 0x24, "end": 0x23, "page_up": 0x21, "page_down": 0x22, "enter": 0x0D, "escape": 0x1B, "space": 0x20,
-    "backspace": 0x08, "delete": 0x2E, "a": 0x41, "c": 0x43, "b": 0x42, "f": 0x46, "h": 0x48, "i": 0x49, "j": 0x4A, "n": 0x4E, "p": 0x50, "u": 0x55, "y": 0x59, "z": 0x5A, "l": 0x4C, "s": 0x53, "v": 0x56, "x": 0x58, "f5": 0x74, "f11": 0x7A, "f12": 0x7B, "plus": 0xBB, "minus": 0xBD,
+    "backspace": 0x08, "delete": 0x2E, "a": 0x41, "c": 0x43, "b": 0x42, "f": 0x46, "h": 0x48, "i": 0x49, "j": 0x4A, "n": 0x4E, "p": 0x50, "u": 0x55, "y": 0x59, "z": 0x5A, "l": 0x4C, "s": 0x53, "v": 0x56, "x": 0x58, "f5": 0x74, "f11": 0x7A, "f12": 0x7B, "plus": 0xBB, "minus": 0xBD, "comma": 0xBC, "period": 0xBE, "0": 0x30, "k": 0x4B, "m": 0x4D,
     "printscreen": 0x2C, "mute": 0xAD, "volume_down": 0xAE, "volume_up": 0xAF, "next": 0xB0, "previous": 0xB1, "play_pause": 0xB3,
 }  # fmt: skip
 EXTENDED = {"win", "left", "right", "up", "down", "home", "end", "page_up", "page_down", "delete", "printscreen", "mute", "volume_down", "volume_up", "next", "previous", "play_pause"}
@@ -623,6 +623,18 @@ def switch_to(spoken: str) -> str | None:
     name = re.sub(r"^(?:the|my) |\s+(?:app|application|program|window|tab)$", "", spoken.lower().strip())
     found = [window for window in windows() if matches_app(window, name)] or [window for window in windows() if _clean(name) and _clean(name) in _clean(window["title"])]
     return found[0]["title"] if found and bring_forward(found[0]["handle"]) else None
+
+
+def show_window(spoken: str, how: int) -> str | None:
+    """Minimise (6), maximise (3) or restore (9) an open window by the name of its app or its title."""
+    name = re.sub(r"^(?:the|my) |\s+(?:app|application|program|window|tab)$", "", spoken.lower().strip())
+    found = [window for window in windows() if matches_app(window, name)] or [window for window in windows() if _clean(name) and _clean(name) in _clean(window["title"])]
+    if not found:
+        return None
+    user32.ShowWindow(found[0]["handle"], how)
+    if how != 6:
+        bring_forward(found[0]["handle"])
+    return found[0]["title"]
 
 
 def selected_text() -> str:
