@@ -58,7 +58,7 @@ While a song or video plays, start with the name: "Nova, pause". Other sounds ge
 | WhatsApp | open WhatsApp, then: go to Shiva Kumar · send message hello how are you · yes. Or at once: send a message to Mahesh saying I am late |
 | Inside what is open | in a folder: open the physics notes · in Settings: search Bluetooth · on Flipkart: search shoes · on a page: click on Python tutorial |
 | Videos | pause the video · skip 30 seconds · go back 10 seconds · next video · skip the ad · play at 1.5 speed · full screen |
-| Tabs and windows | open YouTube, Flipkart and GitHub · open 3 new tabs · open a new window · minimise Chrome · restore Chrome |
+| Tabs and windows | open YouTube, Flipkart and GitHub · open 3 new tabs · go to the YouTube tab · open a new window · minimise Chrome · restore Chrome |
 | Doubts | I have a doubt, what is recursion · ask Google who invented Python · ask ChatGPT to explain pointers |
 | Screenshots | take a screenshot · take a screenshot and save it in the projects folder as unit one |
 | Files | move the notes to documents · copy the essay to desktop · rename this file to marks · save this file in college as unit one · undo |

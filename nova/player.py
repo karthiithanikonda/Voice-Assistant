@@ -20,6 +20,7 @@ RULES = [
     (rf"(?:open|create|make|give me)(?: me)?(?: up)?(?: the)? (?P<count>{_MANY})?(?: (?:new|other|more|different|empty|chrome))* tabs", "many_tabs"),
     (r"(?:open|create|start)(?: up)?(?: an?| the| one| another)*(?: new| another)(?: (?P<app>chrome|browser|google chrome|explorer|file explorer|notepad))? window", "new_window"),
     (r"(?:open|launch|go to|show) (?P<what>.+?) in(?: an?| the)?(?: new| another| separate| different)+ (?P<where>tab|window)", "open_apart"),
+    (r"(?:go(?: back)? to|switch to|move to|open|show|bring back)(?: me)?(?: the| my)? (?P<what>(?!.*\b(?:new|next|previous|last|first|second|third|another|closed|incognito|private|in|empty)\b).+?) tab", "tab_named"),
     (r"(?:open|launch|start) (?P<what>.+?(?:,| and ).+?)(?: (?:together|at once|at the same time|in (?:multiple|different|separate|new) (?:tabs|windows)))?", "open_several"),
     (rf"(?P<how>minimi[sz]e|maximi[sz]e|restore|bring back|hide|enlarge)(?: the| my| this)* (?P<what>(?!the\b|my\b|all\b|everything\b|yourself\b|window\b|app\b|page\b|it\b|this\b|icon\b|circle\b)[\w .]+?){_WINDOW}", "window_named"),
     (r"(?:restore|bring back|show)(?: the| this| that| my| last)* window(?: again| back)?", "window_back"),
@@ -39,15 +40,22 @@ class Player:
         for window in windows.browser_windows():
             if web.site_in(window["title"]) == "youtube" and windows.bring_forward(window["handle"]):
                 return "youtube"
-        return None
+        # The video can be in another tab of the same window. Only looked for when Nova played it.
+        return "youtube" if self._played[0] and windows.find_tab("YouTube") else None
+
+    @staticmethod
+    def _no_video() -> Reply:
+        return Reply("I don't see a video. Play one or bring it to the front first.", ok=False)
 
     def _press_many(self, key: str, times: int) -> bool:
         return all([bool(windows.keys(key)) for _ in range(times)])
 
     def seek(self, match) -> Reply | None:
         number = re.search(r"\d+", digits(match["count"].lower()))
-        if not number or not (site := self._video()):
+        if not number:
             return None
+        if not (site := self._video()):
+            return self._no_video()
         seconds = min(int(number[0]) * (60 if match["unit"].startswith("m") else 1), 600)
         back = bool(re.search(r"\b(?:back|backwards?|rewind)\b", match[0], re.I))
         tens, fives = (seconds // 10, round(seconds % 10 / 5)) if site == "youtube" else (0, max(1, round(seconds / 10)))
@@ -58,10 +66,10 @@ class Player:
         back = bool(re.search("back|rewind", match[0], re.I))
         return self.seek({0: "back" if back else "forward", "count": "10", "unit": "seconds"})
 
-    def skip_part(self, match) -> Reply | None:
+    def skip_part(self, match) -> Reply:
         window = windows.front_window()
         if not self._video() or not window:
-            return None
+            return self._no_video()
         found = [one for one in screen.controls(windows.foreground(), screen.BUTTON) if one.shown and re.match(r"skip\b", one.name, re.I)]
         if not found:
             return Reply("There is no skip button on the screen now.", ok=False)
@@ -79,15 +87,25 @@ class Player:
         if query and number == -1 and re.match("play|start", match[0], re.I):  # after a search there is a list and no video yet
             self._play_video(query, 0)
             return Reply("Playing it.", kind="play")
-        windows.press("play_pause")
+        self.play_or_pause(match[0])
         return Reply("Okay.")
 
-    def replay(self, match) -> Reply | None:
-        return Reply("From the start.", ok=bool(windows.keys("0"))) if self._video() == "youtube" else None
+    def play_or_pause(self, said: str) -> None:
+        """The key switches between the two, so it is not pressed when YouTube in front is already as asked."""
+        plays = None
+        if web.site_in(windows.front_page()) == "youtube":
+            button = next((one.name for one in screen.controls(windows.foreground(), screen.BUTTON) if re.fullmatch(r"(?:play|pause) \(k\)", one.name, re.I)), "")
+            plays = button.lower().startswith("pause") if button else None
+        wanted = not re.match(r"(?:pause|stop|hold|turn off|switch off)\b", said.strip(), re.I)
+        if plays is None or plays != wanted:
+            windows.press("play_pause")
 
-    def video_speed(self, match) -> Reply | None:
+    def replay(self, match) -> Reply:
+        return Reply("From the start.", ok=bool(windows.keys("0"))) if self._video() == "youtube" else self._no_video()
+
+    def video_speed(self, match) -> Reply:
         if self._video() != "youtube":
-            return None
+            return self._no_video()
         text = match[0].lower().replace("one point five", "1.5").replace("double", "2").replace("half", "0.5")
         number = re.search(r"\d+(?:\.\d+)?", text)
         if number or "normal" in text:
@@ -104,8 +122,8 @@ class Player:
         for _ in range(times):
             windows.keys("shift", key)
 
-    def mute_video(self, match) -> Reply | None:
-        return Reply("Okay.", ok=bool(windows.keys("m"))) if self._video() == "youtube" else None
+    def mute_video(self, match) -> Reply:
+        return Reply("Okay.", ok=bool(windows.keys("m"))) if self._video() == "youtube" else self._no_video()
 
     # Tabs and windows
 
@@ -143,6 +161,12 @@ class Player:
             return self._open_one(match["what"])
         opened = web.open_url(url, new_window=match["where"].lower() == "window")
         return Reply(f"Opening {match['what']}.", kind="open", data={"url": url}, ok=opened)
+
+    def tab_named(self, match) -> Reply | None:
+        name = match["what"]
+        if windows.find_tab(name):
+            return Reply(f"Here is {name}.")
+        return self._open_one(name) if self._address(name) else Reply(f"No tab with {name} is open.", ok=False)
 
     def open_several(self, match) -> Reply | None:
         pieces = [piece for piece in re.split(r"\s*(?:,|\band\b)\s*", match["what"]) if piece]

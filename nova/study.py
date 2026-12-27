@@ -120,7 +120,7 @@ class Study:
     def ask_chatgpt(self, match) -> Reply | None:
         """ChatGPT opens with the question already asked. This needs no key."""
         what = match["what"].strip()
-        if re.fullmatch(r"(?:app|website|site|please|now|in .*tab|in .*window)", what, re.I):
+        if re.fullmatch(r"(?:app|website|site|tab|page|window|please|now|in .*tab|in .*window)", what, re.I):
             return None
         opened = web.open_url(f"https://chatgpt.com/?q={web.quote_plus(what)}")
         return Reply("I asked ChatGPT. The answer is on the screen. Say read this page to hear it.", kind="open", ok=opened)

@@ -916,7 +916,7 @@ class Brain(Inside, Player, Manage, Study, Daily, Programs):
     def media(self, match) -> Reply:
         text = match[0].lower()
         key = "next" if "next" in text or "skip" in text else "previous" if "previous" in text else "play_pause"
-        windows.press(key)
+        self.play_or_pause(text) if key == "play_pause" else windows.press(key)
         return Reply({"next": "Next one.", "previous": "Going back.", "play_pause": "Okay."}[key])
 
     def brightness(self, match) -> Reply:
