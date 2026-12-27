@@ -33,7 +33,7 @@ def test_play_and_pause_work_everywhere(brain, did):
 
 @pytest.mark.parametrize(("button", "said", "presses"), [("Pause (k)", "play the video", 0), ("Play (k)", "play the video", 1), ("Pause (k)", "pause the video", 1), ("Play (k)", "pause", 0), ("Pause (k)", "resume", 0)])
 def test_play_never_pauses(brain, did, video, monkeypatch, button, said, presses):
-    monkeypatch.setattr(screen, "controls", lambda handle, *kinds: [SimpleNamespace(name=button)])
+    monkeypatch.setattr(screen, "controls", lambda handle, *kinds, **more: [SimpleNamespace(name=button)])
     brain.handle(brain.choose([said]))
     assert did.count(("press", "play_pause")) == presses
 

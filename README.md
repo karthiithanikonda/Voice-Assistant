@@ -63,6 +63,12 @@ While a song or video plays, start with the name: "Nova, pause". Other sounds ge
 | Screenshots | take a screenshot · take a screenshot and save it in the projects folder as unit one |
 | Files | move the notes to documents · copy the essay to desktop · rename this file to marks · save this file in college as unit one · undo |
 | Delete | delete the notes file · delete all screenshots from downloads · yes · restore it |
+| Reminders | schedule a meeting at 5 pm · notify me at 6 pm to submit the assignment · remind me every day at 7 am to exercise |
+| Any website | open the first result · read the results · what can I click here · click Sign in · type Python in the search box · find recursion on this page · go to tab 2 |
+| Gmail | check my mail · open the first mail · read this page · find mails from GitHub · reply to this mail saying thank you · send the mail · yes |
+| GitHub | open my repositories · open my voice assistant repository · show my pull requests · create a new repository called notes |
+| LinkedIn | analyse my LinkedIn profile · find AI engineers at Google on LinkedIn · write a connection note · show machine learning jobs on LinkedIn |
+| Shopping | search Amazon for headphones · open the second one · what is the price of this · add it to my cart · yes · open my cart |
 | Coding websites | read the problem · explain this problem · give me a hint · another hint · check my code · next problem |
 | Files by topic | search the folder of my passport details · put all files related to deepfake in one folder |
 | Email and languages | write an email about leave · translate good morning to Telugu |
@@ -73,6 +79,10 @@ While a song or video plays, start with the name: "Nova, pause". Other sounds ge
 | Questions | who is A P J Abdul Kalam · weather in Guntur · time in London · how many days until Republic Day |
 
 The window in front decides what a name means. With WhatsApp open, "open Shiva Kumar" is a person, also when it was heard as "Sivakumar". With a folder open it is a file. After you minimise or close that window, the next one counts. When several names fit, it asks which one. A WhatsApp message is written in the chat first, and it is only sent after your yes. The names and messages are not saved, and they are not given to Gemini.
+
+Gmail, GitHub, LinkedIn and the shops open in your own browser, where you are signed in already. The assistant never asks for their passwords and does not type passwords, codes or card numbers. An email is sent only after your yes, and mail is read on this laptop and not given to Gemini. A product goes in the cart only after it said the name and price and you said yes. **It never orders and never pays.** On LinkedIn it opens people and prepares a note, and you press Connect yourself, because LinkedIn can block accounts that connect automatically. "Analyse my LinkedIn profile" sends the words of your own profile page to Gemini when you connected it.
+
+Reminders are also given to Windows, so the notification comes on time when the assistant is closed or switched off.
 
 Two commands can be joined: "open downloads and then play Despacito". Press **Ctrl+Alt+V** in any program to start or pause listening. Without a folder name, "arrange my files" arranges the folder that is open in File Explorer, or Downloads.
 

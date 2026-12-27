@@ -40,7 +40,9 @@ class Bar:
         self.speaker = Speaker(store.get("voice_rate"))
         self._screen()
         hub.listeners.append(self.events.put)
+        self.speaker.keep = data_dir() / "volumes_speaking.json"
         self.ears = hub.ears = Ears(self.speaker, lambda: store.get("language"), self._heard, self._talking, self._problem, data_dir() / "volumes.json")
+        self.speaker.listening = lambda: self.ears.on
         hub.speaker = self.speaker
         if self.enabled and (listen or store.get("hands_free")):
             self.ears.turn(True)

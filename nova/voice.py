@@ -29,6 +29,8 @@ class Speaker:
         self.busy = threading.Event()
         self.text, self.ended = "", 0.0  # what it says now, and when it last finished
         self._words: queue.Queue[str] = queue.Queue()
+        self.listening = lambda: False  # while it listens, the ears turn other sounds down
+        self.keep: Path | None = None  # where the volumes of other programs are noted meanwhile
         self._stop = threading.Event()
         if sys.platform == "win32":
             threading.Thread(target=self._work, name="speaker", daemon=True).start()
@@ -57,11 +59,15 @@ class Speaker:
         except Exception:
             log.exception("Windows speech is not available")
             voice = None
+        others = None
         while True:
             text = self._words.get()
             self._stop.clear()
             try:
                 if voice:
+                    if self.keep and not self.listening():
+                        others = others or Sound(self.keep)
+                        others.lower()
                     voice.Rate = max(-6, min(8, round((self.rate - 1) * 8)))
                     voice.Speak(text, 1)  # 1: return at once, so that speech can be interrupted
                     while not voice.WaitUntilDone(80):
@@ -71,6 +77,8 @@ class Speaker:
             except Exception:
                 log.exception("Speaking failed")
             if self._words.empty():
+                if others:
+                    others.restore()
                 self.ended = time.monotonic()
                 self.busy.clear()
 

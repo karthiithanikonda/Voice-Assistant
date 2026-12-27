@@ -21,6 +21,8 @@ from .inside import MESSAGE, ONLY_IN_CHAT, Inside
 from .inside import RULES as INSIDE_RULES
 from .manage import RULES as MANAGE_RULES
 from .manage import SHOT, Manage
+from .online import RULES as ONLINE_RULES
+from .online import Online
 from .player import RULES as PLAYER_RULES
 from .player import Player
 from .programs import CODE, Programs
@@ -31,7 +33,7 @@ from .study import Study
 from .text import Reply, digits, plain, strip_wake, tidy
 
 log = logging.getLogger("nova.brain")
-VERBS = r"(?:open|close|play|search|set|remind|add|take|show|mute|unmute|increase|decrease|create|make|arrange|start|launch|visit|go to|turn|google|tell|minimi[sz]e|maximi[sz]e|lock|pause|type|write|press|scroll|switch|read|translate|send|refresh|copy|paste|give|brief|message|click|find|show|tap|delete|remove|move|rename|save|restore|capture|explain|check|debug|skip|forward|rewind|replay|resume|hide|bring|ask|clear)"
+VERBS = r"(?:open|close|play|search|set|remind|add|take|show|mute|unmute|increase|decrease|create|make|arrange|start|launch|visit|go to|turn|google|tell|minimi[sz]e|maximi[sz]e|lock|pause|type|write|press|scroll|switch|read|translate|send|refresh|copy|paste|give|brief|message|click|find|show|tap|delete|remove|move|rename|save|restore|capture|explain|check|debug|skip|forward|rewind|replay|resume|hide|bring|ask|clear|schedule|notify|connect|fill|analy[sz]e|reply)"
 # What follows these words belongs to them, even when it contains "and open".
 MYSELF = r"(?:(?:in)?nova|yourself|(?:the |your )?(?:voice )?assistant|(?:the |your )?(?:icon|circle))"
 ENABLE = rf"(?:enable|activate)(?: {MYSELF})?(?: now)?|(?:turn|switch) on(?: {MYSELF})?|(?:turn|switch) {MYSELF} on|show (?:the |your )?(?:icon|circle)"
@@ -95,7 +97,7 @@ NO_WINDOW = "Click the window you want first. Then tell me from the circle at th
 GONE = "I could not do that. It only works on Windows."
 
 
-class Brain(Inside, Player, Manage, Study, Daily, Programs):
+class Brain(Online, Inside, Player, Manage, Study, Daily, Programs):
     marks = MARKS
 
     def __init__(self, store: Store, notify: Callable[[dict], None] = lambda event: None):
@@ -115,7 +117,7 @@ class Brain(Inside, Player, Manage, Study, Daily, Programs):
         self._chat: tuple[float, str] | None = None  # the person whose chat was opened last
         self._people: dict[str, str] = {}  # which contact a spoken name meant, until Nova is closed
         self._message_to: tuple[float, str] | None = None  # who gets the next sentence, after "what shall I write?"
-        self._rules = [(re.compile(pattern, re.I), getattr(self, name)) for pattern, name in STUDY_RULES + PLAYER_RULES + PROGRAM_RULES + INSIDE_RULES + DAILY_RULES + RULES + MANAGE_RULES]
+        self._rules = [(re.compile(pattern, re.I), getattr(self, name)) for pattern, name in ONLINE_RULES + STUDY_RULES + PLAYER_RULES + PROGRAM_RULES + INSIDE_RULES + DAILY_RULES + RULES + MANAGE_RULES]
 
     # Entry point
 
@@ -136,8 +138,8 @@ class Brain(Inside, Player, Manage, Study, Daily, Programs):
             reply = Reply("Something went wrong with that. Please try again or say it in another way.", kind="error", ok=False)
         # Names and messages of other people are not kept, and so they never reach Gemini.
         private = reply.data.get("private")
-        self.store.remember("user", "(a message in WhatsApp)" if private else said)
-        self.store.remember("nova", "Done in WhatsApp." if private else reply.show or reply.say)
+        self.store.remember("user", "(a private request)" if private else said)
+        self.store.remember("nova", "Done." if private else reply.show or reply.say)
         return reply
 
     def choose(self, choices: list[str], music: bool = False, speaking: str = "", name_only: bool = False) -> str | None:
@@ -280,7 +282,7 @@ class Brain(Inside, Player, Manage, Study, Daily, Programs):
 
     def _split(self, text: str) -> list[str]:
         """'open YouTube and play a song' is two commands, but a reminder or note is one."""
-        if not re.match(VERBS + r"\b", text, re.I) or re.match(r"(?:remind|add|take a note|note|set a reminder)\b", text, re.I):
+        if not re.match(VERBS + r"\b", text, re.I) or re.match(r"(?:remind|notify|alert|schedule|add|take a note|note|set a reminder)\b", text, re.I):
             return [text]
         if shot := re.match(rf"{SHOT}(?:,? (?:and |then )*(?:save|keep|put|store|move|name|call)\b(?:(?! and (?:then )?{VERBS}\b).)*)?", text, re.I):
             rest = re.sub(r"^[\s,]*(?:and |then )*", "", text[shot.end() :])
@@ -464,13 +466,19 @@ class Brain(Inside, Player, Manage, Study, Daily, Programs):
         return self._remind("Your study session is over. Take a 5 minute break.", datetime.now() + timedelta(seconds=seconds), "timer", f"Study session started for {clock.spoken_span(seconds)}. Put your phone away and focus.")
 
     def reminder(self, match) -> Reply:
-        found = clock.when(match["what"], datetime.now())
+        every = r"\b(?:every ?day|daily|each day)\b|\bevery (?=morning|evening|night|afternoon)"
+        daily, what = bool(re.search(every, match[0], re.I)), re.sub(every, "in the ", match["what"], flags=re.I)
+        found = clock.when(re.sub(r"\bin the (?!morning|evening|night|afternoon)", "", what), datetime.now())
         alarm = "alarm" in match[0].lower() or "wake me" in match[0].lower()
         if not found:
             return Reply("When should I remind you? Say: remind me to study at 6 pm, or in 20 minutes.", ok=False)
         moment, rest = found
         text = re.sub(r"^(?:to|that|about|for|me to)\s+|\s+(?:to|at|on|for)$", "", rest).strip()
+        text = re.sub(r"^(?:my|an?|the)\s+(?=\w)", "", re.sub(r"^me\b\s*|\s*\band (?:give|send|show)(?: me)?(?: an?| the)? (?:notification|reminder|alert)\b.*$", "", text, flags=re.I), flags=re.I) if re.match("schedule", match[0], re.I) else text
         text = "Time to wake up!" if alarm and not text else text or "This is your reminder."
+        if daily:
+            kind = "daily alarm" if alarm else "daily"
+            return self._remind(text[0].upper() + text[1:], moment, kind, f"{'Alarm set for' if alarm else 'I will remind you'} every day at {clock.clock(moment)}{'' if alarm else ': ' + text}.")
         day = "" if moment.date() == datetime.now().date() else "tomorrow " if moment.date() == datetime.now().date() + timedelta(days=1) else f"on {clock.day(moment)} "
         said = f"Alarm set for {day}{clock.clock(moment)}." if alarm else f"I will remind you {day}at {clock.clock(moment)}: {text}."
         return self._remind(text[0].upper() + text[1:], moment, "alarm" if alarm else "reminder", said.replace(" on ", " for " if alarm else " on ", 1) if alarm else said)
@@ -488,7 +496,7 @@ class Brain(Inside, Player, Manage, Study, Daily, Programs):
         return Reply(f"You have {len(rows)}. The next one: {lines[0]}.", "\n".join(f"- {line}" for line in lines), "list")
 
     def cancel_reminders(self, match) -> Reply:
-        kinds = {"timer": ("timer",), "alarm": ("alarm",)}.get(match["what"].lower().rstrip("s"), ("reminder", "alarm", "timer"))
+        kinds = {"timer": ("timer",), "alarm": ("alarm", "daily alarm")}.get(match["what"].lower().rstrip("s"), ("reminder", "alarm", "timer", "daily", "daily alarm"))
         gone = sum(self.store.run("DELETE FROM reminders WHERE fired = 0 AND kind = ?", kind) for kind in kinds)
         self.notify({"type": "planner"})
         return Reply(f"Cancelled {gone}." if gone else "There was nothing to cancel.")
@@ -1268,7 +1276,7 @@ RULES = [
     (r"(?:what|which) (?:day|date) is (?P<what>.+)|how many days (?:are )?(?:left )?(?:until|till|to|for) (?P<what2>.+)", "day_count"),
     (r"(?:set|start|put)(?: me)?(?: an?| the)?(?: [\w. -]+?)? timer(?: for| of)?(?: .+)?|timer (?:for )?.+", "timer"),
     (r"(?:start|begin)(?: an?| my| the)?(?: [\w. -]+?)? ?(?:study|focus|pomodoro)(?: session| timer| mode)?(?: (?:for|of) .+)?", "study_session"),
-    (r"(?:remind me|set (?:an? |the )?(?:reminder|alarm)|wake me up|wake me)(?P<what>\b.*)", "reminder"),
+    (r"(?:remind me|notify me|alert me|set (?:an? |the )?(?:daily )?(?:reminder|alarm|notification)|wake me up|wake me|schedule|(?:give|send|show)(?: me)?(?: an?| the)? (?:reminder|notification|alert))(?P<what>\b.*)", "reminder"),
     (r"(?:show|list|what are|read|tell me)(?: me)?(?: all)?(?: my| the)? (?:reminders|alarms|timers)", "list_reminders"),
     (r"(?:cancel|stop|delete|clear|remove|turn off)(?: all)?(?: my| the)? (?P<what>reminders?|alarms?|timers?)", "cancel_reminders"),
     # Tasks and notes

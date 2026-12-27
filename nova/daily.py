@@ -223,6 +223,6 @@ class Daily:
         text = windows.selected_text()
         if not text:
             return Reply(f"{window['title']} is in front, but I could not read any text in it.", ok=False)
-        if ai.ready(self.store):
+        if ai.ready(self.store) and not re.search("gmail|whatsapp|outlook", window["title"], re.I):  # letters stay on this laptop
             return self._answer_with("Summarize this page in five short sentences.", text[:20_000], [])
         return Reply(plain(text, 600), text[:4000])

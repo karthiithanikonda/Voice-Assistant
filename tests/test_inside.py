@@ -176,9 +176,11 @@ class Pressed:
 def test_links_and_buttons_by_name(brain, did, monkeypatch):
     pressed = []
     monkeypatch.setattr(windows, "front_window", lambda: window("College portal - Google Chrome", "chrome.exe", "Chrome_WidgetWin_1"))
-    monkeypatch.setattr(screen, "controls", lambda handle, *kinds: [Pressed("Exam Results 2025", pressed), Pressed("Pay fees", pressed)])
+    monkeypatch.setattr(screen, "controls", lambda handle, *kinds, **more: [Pressed("Exam Results 2025", pressed), Pressed("Pay fees", pressed), Pressed("Submit form", pressed)])
     assert brain.handle("open exam results").ok and pressed == ["Exam Results 2025"]
-    assert brain.handle("click on pay fees").kind == "confirm" and len(pressed) == 1
+    assert brain.handle("click on submit form").kind == "confirm" and len(pressed) == 1
+    assert not brain.handle("click on pay fees").ok  # only the student pays
+    assert len(pressed) == 1
     assert not brain.handle("click on timetable").ok
 
 

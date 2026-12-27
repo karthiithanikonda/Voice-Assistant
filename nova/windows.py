@@ -1,5 +1,6 @@
 """Everything that touches the Windows desktop: apps, windows, tabs, sound, screen and power."""
 
+import base64
 import ctypes
 import difflib
 import json
@@ -12,6 +13,7 @@ import sys
 import threading
 import time
 import zlib
+from xml.sax.saxutils import escape
 
 log = logging.getLogger("nova.windows")
 WINDOWS = sys.platform == "win32"
@@ -198,6 +200,16 @@ def _title(handle) -> str:
     return text.value
 
 
+def title_of(handle) -> str:
+    return _title(handle) if WINDOWS and handle else ""
+
+
+def is_browser(handle) -> bool:
+    process = wintypes.DWORD()
+    user32.GetWindowThreadProcessId(handle, ctypes.byref(process))
+    return _program(process.value) in BROWSERS
+
+
 def _ask_to_close(window: dict) -> None:
     user32.PostMessageW(window["handle"], 0x0010, 0, 0)  # WM_CLOSE, so that unsaved work is asked about
 
@@ -260,7 +272,7 @@ def close_browsers() -> int:
 KEYS = {
     "ctrl": 0x11, "shift": 0x10, "alt": 0x12, "win": 0x5B, "tab": 0x09, "w": 0x57, "t": 0x54, "d": 0x44, "left": 0x25, "right": 0x27,
     "up": 0x26, "down": 0x28, "home": 0x24, "end": 0x23, "page_up": 0x21, "page_down": 0x22, "enter": 0x0D, "escape": 0x1B, "space": 0x20,
-    "backspace": 0x08, "delete": 0x2E, "a": 0x41, "c": 0x43, "b": 0x42, "f": 0x46, "h": 0x48, "i": 0x49, "j": 0x4A, "n": 0x4E, "p": 0x50, "u": 0x55, "y": 0x59, "z": 0x5A, "l": 0x4C, "s": 0x53, "v": 0x56, "x": 0x58, "f5": 0x74, "f11": 0x7A, "f12": 0x7B, "plus": 0xBB, "minus": 0xBD, "comma": 0xBC, "period": 0xBE, "0": 0x30, "k": 0x4B, "m": 0x4D,
+    "backspace": 0x08, "delete": 0x2E, "a": 0x41, "c": 0x43, "b": 0x42, "f": 0x46, "h": 0x48, "i": 0x49, "j": 0x4A, "n": 0x4E, "p": 0x50, "u": 0x55, "y": 0x59, "z": 0x5A, "l": 0x4C, "s": 0x53, "v": 0x56, "x": 0x58, "f5": 0x74, "f11": 0x7A, "f12": 0x7B, "plus": 0xBB, "minus": 0xBD, "comma": 0xBC, "period": 0xBE, "0": 0x30, "k": 0x4B, "m": 0x4D, **{str(number): 0x30 + number for number in range(1, 10)},
     "printscreen": 0x2C, "mute": 0xAD, "volume_down": 0xAE, "volume_up": 0xAF, "next": 0xB0, "previous": 0xB1, "play_pause": 0xB3,
 }  # fmt: skip
 EXTENDED = {"win", "left", "right", "up", "down", "home", "end", "page_up", "page_down", "delete", "printscreen", "mute", "volume_down", "volume_up", "next", "previous", "play_pause"}
@@ -321,9 +333,17 @@ def find_tab(name: str, limit: int = 40) -> bool:
     wanted = _clean(name)
     if not WINDOWS or not wanted:
         return False
+    from . import screen
+
     for window in browser_windows():
         handle = window["handle"]
-        if not bring_forward(handle):
+        tabs = [tab for tab in screen.controls(handle, screen.TAB, whole=True) if re.fullmatch(r"(?:Edge)?Tab", tab.look)]  # and not the tabs inside a page
+        for tab in tabs:
+            if wanted in _clean(tab.name) and (PAGE_TITLE not in tab.name or name == PAGE_TITLE):
+                if bring_forward(handle) and tab.press():
+                    time.sleep(0.2)
+                    return True
+        if tabs or not bring_forward(handle):
             continue
         first, seen = _title(handle), 0
         while True:
@@ -485,6 +505,11 @@ def paste(text: str) -> bool:
     _borrowed.update(number=number, text=before, timer=timer)
     timer.start()
     return True
+
+
+def copy(text: str) -> bool:
+    """Put text on the clipboard, for the student to paste."""
+    return bool(WINDOWS and _clipboard(text) is not None)
 
 
 def write(text: str, only=None) -> str | None:
@@ -887,3 +912,46 @@ def start_with_windows(enabled: bool, command: str) -> bool:
             except FileNotFoundError:
                 pass
     return True
+
+
+# Notifications
+
+NOTICES = """
+$ErrorActionPreference = 'Stop'
+$id = 'Nova.VoiceAssistant'
+$key = "HKCU:\\Software\\Classes\\AppUserModelId\\$id"
+if (-not (Test-Path $key)) { New-Item $key -Force | Out-Null }
+Set-ItemProperty $key DisplayName 'Nova'
+[void][Windows.UI.Notifications.ToastNotificationManager, Windows.UI.Notifications, ContentType = WindowsRuntime]
+[void][Windows.Data.Xml.Dom.XmlDocument, Windows.Data.Xml.Dom.XmlDocument, ContentType = WindowsRuntime]
+$to = [Windows.UI.Notifications.ToastNotificationManager]::CreateToastNotifier($id)
+$now = [DateTimeOffset]::Now.AddSeconds(3)
+foreach ($old in @($to.GetScheduledToastNotifications())) { if ($old.DeliveryTime -gt $now) { $to.RemoveFromSchedule($old) } }
+$list = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($env:NOVA_NOTICES)) | ConvertFrom-Json
+foreach ($one in $list) {
+    $when = [DateTimeOffset]::Parse($one.due)
+    if ($when -le $now) { continue }
+    $page = New-Object Windows.Data.Xml.Dom.XmlDocument
+    $page.LoadXml($one.page)
+    $to.AddToSchedule((New-Object Windows.UI.Notifications.ScheduledToastNotification $page, $when))
+}
+"""
+
+
+def set_notices(reminders: list[tuple[str, str]]) -> bool:
+    """Hand the reminders to Windows, in place of the ones it had. Windows shows them on time, also when the assistant is closed."""
+    if not WINDOWS:
+        return False
+    page = (
+        '<toast scenario="reminder"><visual><binding template="ToastGeneric"><text>Reminder</text><text>{}</text></binding></visual>'
+        '<actions><action activationType="system" arguments="snooze" content=""/><action activationType="system" arguments="dismiss" content=""/></actions>'
+        '<audio src="ms-winsoundevent:Notification.Reminder"/></toast>'
+    )
+    notices = [{"due": due, "page": page.format(escape(text[:200]))} for text, due in reminders[:40]]
+    raw = base64.b64encode(json.dumps(notices).encode()).decode()
+    done = subprocess.run(
+        ["powershell", "-NoProfile", "-NonInteractive", "-Command", NOTICES], capture_output=True, timeout=30, creationflags=HIDDEN, env={**os.environ, "NOVA_NOTICES": raw}
+    )  # fmt: skip
+    if done.returncode:
+        log.warning("Notifications: %s", done.stderr.decode("utf-8", "replace")[:300])
+    return not done.returncode

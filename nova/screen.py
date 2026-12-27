@@ -42,6 +42,7 @@ class Control:
         box = element.CachedBoundingRectangle
         self.box = (box.left, box.top, box.right, box.bottom)
         self.id = element.CachedAutomationId or ""
+        self.look = element.CachedClassName or ""
         self.shown = not element.CachedIsOffscreen and box.right > box.left and box.bottom > box.top
 
     def focus(self) -> None:
@@ -79,30 +80,44 @@ class Control:
         return True
 
 
-def controls(handle, *kinds: int) -> list[Control]:
-    """The controls of these kinds in a window, in the order in which they are read."""
+def _page(handle):
+    """The page that a browser shows. Chrome also lists the pages of all the tabs that are hidden behind it."""
+    title, known = windows.title_of(handle), getattr(_here, "page", None)
+    if known and known[:2] == (handle, title) and time.monotonic() - known[2] < 3:
+        return known[3]
+    pages = [one for one in controls(handle, DOCUMENT, whole=True) if one.id == "RootWebArea" or not one.id]
+    pages = [one for one in pages if one.name and title.startswith(one.name[:200])]
+    # Hidden pages are at the corner of the screen, and the one in front is below the address bar.
+    found = max(pages, key=lambda one: (one.box[1] > 0, one.shown, one.box[2] - one.box[0]), default=None)
+    _here.page = (handle, title, time.monotonic(), found)
+    return found
+
+
+def controls(handle, *kinds: int, whole: bool = False) -> list[Control]:
+    """The controls of these kinds in a window, in the order in which they are read. In a browser only the page counts, unless `whole`."""
     if not windows.WINDOWS or not handle:
         return []
     try:
         uia = _automation()
+        page = None if whole or not windows.is_browser(handle) else _page(handle)
         wanted = uia.CreatePropertyCondition(_KIND, kinds[0])
         for kind in kinds[1:]:
             wanted = uia.CreateOrCondition(wanted, uia.CreatePropertyCondition(_KIND, kind))
         keep = uia.CreateCacheRequest()
-        for number in (_NAME, _KIND, 30001, 30011, 30022):  # with the place, the id, and whether it is off the screen
+        for number in (_NAME, _KIND, 30001, 30011, 30012, 30022):  # with the place, the id, the class, and whether it is off the screen
             keep.AddProperty(number)
-        found = uia.ElementFromHandle(handle).FindAllBuildCache(4, wanted, keep)
+        found = (page.element if page else uia.ElementFromHandle(handle)).FindAllBuildCache(4, wanted, keep)
         return [Control(found.GetElement(at)) for at in range(found.Length)]
     except Exception as error:  # COM reports a window that just closed in many ways
         log.warning("Could not read the window: %s", type(error).__name__)
         return []
 
 
-def control(handle, name: str, *kinds: int, seconds: float = 0) -> Control | None:
+def control(handle, name: str, *kinds: int, seconds: float = 0, whole: bool = False) -> Control | None:
     """The first control whose name fits a pattern. Can wait for it to appear."""
     stop = time.monotonic() + seconds
     while True:
-        if found := next((one for one in controls(handle, *kinds) if re.search(name, one.name, re.I)), None):
+        if found := next((one for one in controls(handle, *kinds, whole=whole) if re.search(name, one.name, re.I)), None):
             return found
         if time.monotonic() >= stop:
             return None
@@ -111,7 +126,7 @@ def control(handle, name: str, *kinds: int, seconds: float = 0) -> Control | Non
 
 def page_address(handle) -> str:
     """What the address bar of a browser says."""
-    bar = control(handle, r"^address and search bar|search or enter (?:web )?address|^address (?:bar|field)", EDIT, COMBO)
+    bar = control(handle, r"^address and search bar|search or enter (?:web )?address|^address (?:bar|field)", EDIT, COMBO, whole=True)
     try:
         return bar.text.strip() if bar else ""
     except Exception as error:
@@ -122,7 +137,8 @@ def page_address(handle) -> str:
 def page_text(handle) -> str:
     """The words of the page that a browser shows, without touching its selection."""
     try:
-        for page in controls(handle, DOCUMENT):
+        front = _page(handle) if windows.is_browser(handle) else None
+        for page in [front] if front else controls(handle, DOCUMENT):
             pattern = page._pattern(_WORDS, "Text")
             if pattern and (text := (pattern.DocumentRange.GetText(60_000) or "").strip()):
                 return re.sub(r"\n\s*\n\s*", "\n\n", text.replace("\r", "\n").replace("\ufffc", " "))
