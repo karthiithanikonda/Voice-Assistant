@@ -307,7 +307,7 @@ class Online:
         text, stop = "", time.monotonic() + 16
         while windows.WINDOWS and time.monotonic() < stop:
             time.sleep(1)
-            window = windows.front_window()
+            window = self._browser()
             if window and "linkedin" in window["title"].lower():
                 text = screen.page_text(window["handle"])
                 if re.search(r"\b(?:experience|education|skills)\b", text, re.I) and len(text) > 800:
