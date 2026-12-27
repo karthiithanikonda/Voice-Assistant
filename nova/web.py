@@ -142,12 +142,12 @@ def _chrome() -> str | None:
     return None
 
 
-def open_url(url: str, new_window: bool = False) -> bool:
+def open_url(url: str) -> bool:
     if urlparse(url).scheme not in ("http", "https"):
         return False
     try:
         if chrome := _chrome():
-            subprocess.Popen([chrome, "--new-window" if new_window else "--new-tab", url])
+            subprocess.Popen([chrome, "--new-tab", url])
             return True
         return webbrowser.open(url)
     except OSError:

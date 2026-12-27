@@ -7,7 +7,7 @@ import logging
 import secrets
 import threading
 from dataclasses import asdict
-from datetime import datetime, timedelta
+from datetime import datetime
 from pathlib import Path
 
 from fastapi import FastAPI, HTTPException, Request, WebSocket, WebSocketDisconnect
@@ -86,35 +86,14 @@ def create_app(store: Store, on_exit=lambda: None, launch_command: str = "") -> 
     token = secrets.token_urlsafe(24)
     stopping = threading.Event()
 
-    def notices(given: dict[int, tuple]) -> dict[int, tuple]:
-        """Windows gets the reminders when they change, so that it can show them while the assistant is closed or switched off."""
-        now = datetime.now().isoformat(timespec="seconds")
-        waiting = {row["id"]: (row["text"], row["due"], row["kind"]) for row in store.rows("SELECT * FROM reminders WHERE fired = 0 AND due > ? ORDER BY due", now)}
-        gone = [number for number, (_, due, _) in given.items() if number not in waiting and due > now]
-        if gone or any(given.get(number) != row for number, row in waiting.items()):
-            times = [(text, datetime.fromisoformat(due) + timedelta(days=day)) for text, due, kind in waiting.values() for day in range(7 if kind.startswith("daily") else 1)]
-            windows.set_notices([(text, moment.astimezone().isoformat()) for text, moment in times])
-        return waiting
-
     def remind() -> None:
-        given: dict[int, tuple] = {}
         while not stopping.wait(1):
-            try:
-                given = notices(given)
-            except Exception:
-                log.exception("Notifications failed")
             if not store.get("enabled"):
                 continue  # they come as soon as it is switched on again
             try:
                 due = store.rows("SELECT * FROM reminders WHERE fired = 0 AND due <= ? ORDER BY due", datetime.now().isoformat(timespec="seconds"))
                 for row in due:
-                    if row["kind"].startswith("daily"):
-                        again = datetime.fromisoformat(row["due"])
-                        while again <= datetime.now():
-                            again += timedelta(days=1)
-                        store.run("UPDATE reminders SET due = ? WHERE id = ?", again.isoformat(timespec="seconds"), row["id"])
-                    else:
-                        store.run("UPDATE reminders SET fired = 1 WHERE id = ?", row["id"])
+                    store.run("UPDATE reminders SET fired = 1 WHERE id = ?", row["id"])
                     late = (datetime.now() - datetime.fromisoformat(row["due"])).total_seconds() > 300
                     text = f"While I was off you missed this reminder: {row['text']}" if late else row["text"]
                     hub.notify({"type": "reminder", "id": row["id"], "kind": row["kind"], "text": text})
@@ -166,17 +145,6 @@ def create_app(store: Store, on_exit=lambda: None, launch_command: str = "") -> 
     @app.get("/alive")
     def alive():
         return {"app": "nova"}
-
-    @app.post("/switch")
-    def switch(request: Request):
-        """For the keys Ctrl+Alt+N. Another website cannot send this header without being asked first, and it is never allowed."""
-        if request.headers.get("x-nova") != "switch" or request.headers.get("origin"):
-            raise HTTPException(403)
-        store.set("enabled", not store.get("enabled"))
-        if hub.speaker:
-            hub.speaker.stop()
-        hub.notify({"type": "settings"})
-        return {"enabled": store.get("enabled")}
 
     @app.websocket("/ws")
     async def live(socket: WebSocket):

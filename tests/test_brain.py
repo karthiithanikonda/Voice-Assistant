@@ -38,7 +38,7 @@ def test_opens_the_right_address(brain, did, said, url):
         ("time in london", "chat", "It is"),
         ("suggest a comedy movie", "films", "For a comedy film"),
         ("search for telugu movies", "films", "For a telugu film"),
-        ("delete downloads", "chat", "Downloads is one of the main folders"),
+        ("delete downloads", "chat", "I don't delete files"),
         ("what can you do", "help", "I can open"),
         ("stop", "quiet", ""),
         ("goodbye", "exit", "Goodbye"),

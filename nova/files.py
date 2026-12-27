@@ -1,4 +1,4 @@
-"""Open, find and arrange folders. Files are only ever moved here, and every move can be undone."""
+"""Open, find and arrange folders. Files are only ever moved, never deleted, and every move can be undone."""
 
 import ctypes
 import difflib
@@ -83,11 +83,6 @@ def allowed(path: str | Path) -> Path:
     if not inside or any(part.lower() in ("appdata", ".ssh", ".gnupg") for parts in inside for part in parts):
         raise FileProblem("I can only work with folders in your own user folder.")
     return full
-
-
-def standard(path: Path) -> bool:
-    """Whether this is the user folder or one of its main folders, which must stay."""
-    return path == home().resolve() or path in [place.resolve() for name in KNOWN if (place := known(name))]
 
 
 def _hidden(entry: os.DirEntry) -> bool:
@@ -184,7 +179,7 @@ def plan_topic(folder: Path, topic: str, target: str = "") -> dict:
     group = re.sub(r'[<>:"/\\|?*\x00-\x1f]', "", group).strip(" .")[:80] or "Files"
     for move in whole["moves"]:
         if any(names.score(part, Path(move["name"]).stem) >= 0.88 for part in wanted):
-            moves.append({"name": move["name"], "from": move["from"], "to": str(free_name(folder / group / move["name"], taken)), "group": group})
+            moves.append({"name": move["name"], "from": move["from"], "to": str(_free_name(folder / group / move["name"], taken)), "group": group})
     return {"folder": str(folder), "name": folder.name, "by": "topic", "moves": moves, "skipped": 0, "groups": {group: len(moves)} if moves else {}}
 
 
@@ -247,9 +242,7 @@ def group_of(name: str) -> str:
     return TYPE_OF.get(os.path.splitext(name)[1].lower(), "Other files")
 
 
-def free_name(target: Path, taken: set[Path] | None = None) -> Path:
-    """The same name with a number when it is already used, so that nothing is ever overwritten."""
-    taken = set() if taken is None else taken
+def _free_name(target: Path, taken: set[Path]) -> Path:
     choice, count = target, 1
     while choice in taken or choice.exists():
         count += 1
@@ -300,7 +293,7 @@ def plan(folder: Path, by: str = "type") -> dict:
             group = datetime.fromtimestamp(entry.stat().st_mtime).strftime("%Y-%m")
         else:
             group = by_name.get(entry.name) or group_of(entry.name)
-        target = free_name(folder / group / entry.name, taken)
+        target = _free_name(folder / group / entry.name, taken)
         moves.append({"name": entry.name, "from": entry.path, "to": str(target), "group": group})
     return {
         "folder": str(folder), "name": folder.name, "by": by, "moves": moves, "skipped": skipped,

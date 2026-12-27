@@ -3,7 +3,6 @@
     python voice_assistant.py              page and bar
     python voice_assistant.py --background start quietly, with only the bar
     python voice_assistant.py --no-bar     page only
-    python voice_assistant.py --switch     turn it on or off, and start it when it is closed (Ctrl+Alt+N does this)
 """
 
 import argparse
@@ -17,6 +16,12 @@ import threading
 import time
 import urllib.request
 
+import uvicorn
+
+from nova import web
+from nova.server import create_app
+from nova.store import Store, data_dir
+
 
 def answers(port: int) -> bool:
     """Whether the assistant is already running on this port."""
@@ -29,18 +34,10 @@ def answers(port: int) -> bool:
 
 def in_use(port: int) -> bool:
     with socket.socket() as probe:
-        probe.settimeout(0.5)
         return probe.connect_ex(("127.0.0.1", port)) == 0
 
 
-def switch(port: int) -> None:
-    """Turn the running assistant on or off."""
-    urllib.request.urlopen(urllib.request.Request(f"http://127.0.0.1:{port}/switch", method="POST", headers={"X-Nova": "switch"}), timeout=5).close()
-
-
 def set_up_logging() -> None:
-    from nova.store import data_dir
-
     file = logging.handlers.RotatingFileHandler(data_dir() / "nova.log", maxBytes=500_000, backupCount=1, encoding="utf-8")
     logging.basicConfig(level=logging.INFO, handlers=[file], format="%(asctime)s %(levelname)s %(name)s: %(message)s")
     logging.getLogger("httpx").setLevel(logging.WARNING)
@@ -53,25 +50,11 @@ def main() -> int:
     options.add_argument("--port", type=int, default=int(os.getenv("NOVA_PORT", "8020")))
     options.add_argument("--background", action="store_true", help="start without opening the page")
     options.add_argument("--no-bar", action="store_true", help="do not show the bar")
-    options.add_argument("--switch", action="store_true", help="turn it on or off, and start it when it is closed")
     chosen = options.parse_args()
-    running = in_use(chosen.port)
-    if chosen.switch and running and answers(chosen.port):
-        switch(chosen.port)
-        return 0
-    chosen.background |= chosen.switch
-
-    # The rest takes a moment to load, and the keys must answer at once.
-    import uvicorn
-
-    from nova import web, windows
-    from nova.server import create_app
-    from nova.store import Store, data_dir
-
     set_up_logging()
     address = f"http://127.0.0.1:{chosen.port}"
 
-    if running:
+    if in_use(chosen.port):
         if answers(chosen.port):
             if not chosen.background:
                 web.open_url(address)
@@ -80,8 +63,6 @@ def main() -> int:
         return 1
 
     store = Store(data_dir() / "nova.db")
-    if chosen.switch:
-        store.set("enabled", True)
     bar = None
 
     def leave() -> None:
@@ -90,9 +71,7 @@ def main() -> int:
             bar.close()
 
     program = sys.executable.replace("python.exe", "pythonw.exe")
-    here = os.path.abspath(__file__)
-    has_key = windows.add_key(program, f'"{here}" --switch', os.path.dirname(here))
-    command = f'"{program}" "{here}" --background'
+    command = f'"{program}" "{os.path.abspath(__file__)}" --background'
     app = create_app(store, on_exit=leave, launch_command=command)
     server = uvicorn.Server(uvicorn.Config(app, host="127.0.0.1", port=chosen.port, log_config=None, timeout_graceful_shutdown=2))
     worker = threading.Thread(target=server.run, name="server")
@@ -110,7 +89,7 @@ def main() -> int:
         try:
             from nova.bar import Bar
 
-            bar = Bar(app.state.hub, app.state.brain, store, open_page=lambda: web.open_url(address), quit_app=leave, own_keys=not has_key, listen=chosen.switch)
+            bar = Bar(app.state.hub, app.state.brain, store, open_page=lambda: web.open_url(address), quit_app=leave)
         except Exception:
             logging.exception("The bar could not start, so only the page is available")
     try:

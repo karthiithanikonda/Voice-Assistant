@@ -169,7 +169,7 @@ class Daily:
 
     def recycle_bin(self, match) -> Reply:
         opened = windows.open_app("shell:RecycleBinFolder")
-        return Reply("Here is the recycle bin. Please empty it yourself, because that cannot be undone." if opened else "I could not open the recycle bin.", kind="open", ok=opened)
+        return Reply("Here is the recycle bin. I never delete files, so please empty it yourself." if opened else "I could not open the recycle bin.", kind="open", ok=opened)
 
     def sleep_computer(self, match) -> Reply:
         def run() -> Reply:
@@ -223,6 +223,6 @@ class Daily:
         text = windows.selected_text()
         if not text:
             return Reply(f"{window['title']} is in front, but I could not read any text in it.", ok=False)
-        if ai.ready(self.store) and not re.search("gmail|whatsapp|outlook", window["title"], re.I):  # letters stay on this laptop
+        if ai.ready(self.store):
             return self._answer_with("Summarize this page in five short sentences.", text[:20_000], [])
         return Reply(plain(text, 600), text[:4000])

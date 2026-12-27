@@ -16,15 +16,13 @@ HIM = r"(?:him|her|them|this (?:person|chat|contact|number|group)|that person|th
 MESSAGE = r"(?:send|reply|write|type)(?: (?:him|her|them))?(?: an?| the| this)? (?:message|msg|reply)\b"  # clear enough to be about the open chat, whatever is in front
 ME = r"(?:me|my ?self|yourself)"
 # These commands say nothing about where to look, so the window in front decides.
-GENERAL = {"nth", "people", "read_results", "find_for_cart", "my_repository", "find_here", "open", "search", "open_file", "find_file", "type_text", "whatsapp"}
+GENERAL = {"open", "search", "open_file", "find_file", "type_text", "whatsapp"}
 ONLY_IN_CHAT = {"message_in_chat", "message_here", "send_it"}
 # Pressing one of these can spend money, send something or lose something.
 RISKY = (
     r"\b(?:send|pay|buy|order|delete|remove|post|publish|submit|transfer|confirm|purchase|check ?out|place|call|block|report|leave|log ?out|sign ?out|"
     r"uninstall|install|format|unfriend|unfollow|follow|clear|share|donate|subscribe|accept|agree|allow|apply|invite|reset|sell|withdraw|recharge|book)\b"
 )
-# These are never pressed. Only the student pays.
-PAYS = r"\b(?:pay|payment|buy now|buy|purchase|place (?:your |the )?order|order now|check ?out|proceed to (?:buy|pay|check ?out)|donate|recharge|transfer|withdraw|subscribe now)\b"
 EDITORS = ("notepad.exe", "code.exe", "winword.exe", "excel.exe", "powerpnt.exe", "windowsterminal.exe", "cmd.exe", "powershell.exe", "wordpad.exe", "onenote.exe")
 PLACES = {
     "gallery": "shell:::{e88865ea-0e1c-4e20-9aa6-edc0212c87c8}", "this pc": "shell:MyComputerFolder", "my computer": "shell:MyComputerFolder", "home": "shell:::{f874310e-b6b7-47dc-bc84-b9e6b38f5903}",
@@ -416,8 +414,6 @@ class Inside:
 
     def _press(self, window: dict, found: screen.Control) -> Reply:
         label = found.name.split("\n")[0][:60]
-        if window["program"] in windows.BROWSERS and found.kind in (screen.BUTTON, screen.LINK) and len(label) < 40 and re.search(PAYS, label, re.I):
-            return Reply(f"I never pay or place an order. Press {label} yourself if you want it.", ok=False)
 
         def press() -> Reply:
             windows.bring_forward(window["handle"])
